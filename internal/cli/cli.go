@@ -237,14 +237,7 @@ func runQuestionCreate(cfg Config, args []string) int {
 		_, _ = fmt.Fprintln(cfg.Stderr, "workctl question create: --kind is required")
 		return 2
 	}
-	questions, err := question.List(rootFromConfig(cfg))
-	if err != nil {
-		_, _ = fmt.Fprintf(cfg.Stderr, "workctl question create: %v\n", err)
-		return 1
-	}
-	id := fmt.Sprintf("q-%d", len(questions)+1)
 	if err := question.Create(rootFromConfig(cfg), state.Question{
-		ID:     id,
 		WorkID: *workID,
 		Kind:   *kind,
 		Prompt: *prompt,
@@ -252,7 +245,7 @@ func runQuestionCreate(cfg Config, args []string) int {
 		_, _ = fmt.Fprintf(cfg.Stderr, "workctl question create: %v\n", err)
 		return 1
 	}
-	writeLine(cfg.Stdout, "Created question %s", id)
+	writeLine(cfg.Stdout, "Created question")
 	return 0
 }
 

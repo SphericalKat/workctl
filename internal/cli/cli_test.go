@@ -185,12 +185,44 @@ func TestRunIntakeQuestionApprovalCommands(t *testing.T) {
 	if code, stderr := runCLI(root, "approval", "answer", "scope-approval", "approve"); code != 0 {
 		t.Fatalf("approval answer code = %d, want 0; stderr = %q", code, stderr)
 	}
+	statusCode, statusErr, statusOut = runCLIWithOutput(root, "intake", "status", "--json")
+	if statusCode != 0 {
+		t.Fatalf("intake status after approval code = %d, want 0; stderr = %q", statusCode, statusErr)
+	}
+	if !strings.Contains(statusOut, `"status": "scope_approved"`) {
+		t.Fatalf("intake status output missing scope_approved status: %q", statusOut)
+	}
 	approvalCode, approvalErr, approvalOut := runCLIWithOutput(root, "approval", "list", "--json")
 	if approvalCode != 0 {
 		t.Fatalf("approval list code = %d, want 0; stderr = %q", approvalCode, approvalErr)
 	}
 	if !strings.Contains(approvalOut, `"answer": "approve"`) {
 		t.Fatalf("approval list output missing answer: %q", approvalOut)
+	}
+}
+
+func TestRunQuestionCreateAllocatesIDsInQuestionPackage(t *testing.T) {
+	root := testutil.TempRepo(t)
+	if err := initx.Run(root, initx.Options{}); err != nil {
+		t.Fatalf("init: %v", err)
+	}
+
+	if code, stderr := runCLI(root, "question", "create", "--prompt", "First?", "--kind", "clarification"); code != 0 {
+		t.Fatalf("first question create code = %d, want 0; stderr = %q", code, stderr)
+	}
+	if code, stderr := runCLI(root, "question", "create", "--prompt", "Second?", "--kind", "clarification"); code != 0 {
+		t.Fatalf("second question create code = %d, want 0; stderr = %q", code, stderr)
+	}
+
+	st, err := store.New(root).LoadState()
+	if err != nil {
+		t.Fatalf("LoadState() error = %v", err)
+	}
+	if len(st.Questions) != 2 {
+		t.Fatalf("Questions length = %d, want 2", len(st.Questions))
+	}
+	if st.Questions[0].ID != "q-1" || st.Questions[1].ID != "q-2" {
+		t.Fatalf("question IDs = %q, %q; want q-1, q-2", st.Questions[0].ID, st.Questions[1].ID)
 	}
 }
 

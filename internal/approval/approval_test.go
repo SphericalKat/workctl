@@ -41,3 +41,38 @@ func TestApprovalAnswerRecordsApprovalChoice(t *testing.T) {
 		t.Fatalf("Approval.Answer = %q, want %q", st.Approvals[0].Answer, "approve")
 	}
 }
+
+func TestApprovalAnswerApprovesScopeIntake(t *testing.T) {
+	root := testutil.TempRepo(t)
+	if err := initx.Run(root, initx.Options{}); err != nil {
+		t.Fatalf("init: %v", err)
+	}
+	s := store.New(root)
+	st, err := s.LoadState()
+	if err != nil {
+		t.Fatalf("LoadState() error = %v", err)
+	}
+	st.Intake = state.Intake{ID: "intake", Status: "questioning"}
+	st.Approvals = append(st.Approvals, state.Approval{
+		ID:      "scope-approval",
+		Type:    "scope_approval",
+		Status:  "pending",
+		Title:   "Approve scope",
+		Options: []string{"approve", "reject"},
+	})
+	if err := s.SaveState(st); err != nil {
+		t.Fatalf("SaveState() error = %v", err)
+	}
+
+	if err := Answer(root, "scope-approval", "approve"); err != nil {
+		t.Fatalf("Answer() error = %v", err)
+	}
+
+	st, err = s.LoadState()
+	if err != nil {
+		t.Fatalf("LoadState() error = %v", err)
+	}
+	if st.Intake.Status != "scope_approved" {
+		t.Fatalf("Intake.Status = %q, want %q", st.Intake.Status, "scope_approved")
+	}
+}

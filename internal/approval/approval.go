@@ -73,6 +73,9 @@ func Answer(root string, id string, choice string) error {
 		}
 		st.Approvals[i].Status = "answered"
 		st.Approvals[i].Answer = choice
+		if st.Approvals[i].Type == "scope_approval" && choice == "approve" {
+			st.Intake.Status = "scope_approved"
+		}
 		found = true
 		break
 	}

@@ -46,6 +46,50 @@ func TestQuestionCreateBlocksWorkItem(t *testing.T) {
 	}
 }
 
+func TestQuestionCreateAllocatesNextID(t *testing.T) {
+	root := testutil.TempRepo(t)
+	if err := initx.Run(root, initx.Options{}); err != nil {
+		t.Fatalf("init: %v", err)
+	}
+	if err := Create(root, state.Question{ID: "q-2", Prompt: "Existing?", Kind: "clarification"}); err != nil {
+		t.Fatalf("Create() existing error = %v", err)
+	}
+
+	if err := Create(root, state.Question{Prompt: "Next?", Kind: "clarification"}); err != nil {
+		t.Fatalf("Create() generated error = %v", err)
+	}
+
+	st, err := store.New(root).LoadState()
+	if err != nil {
+		t.Fatalf("LoadState() error = %v", err)
+	}
+	if got := st.Questions[1].ID; got != "q-3" {
+		t.Fatalf("generated question ID = %q, want %q", got, "q-3")
+	}
+}
+
+func TestQuestionCreateRejectsDuplicateID(t *testing.T) {
+	root := testutil.TempRepo(t)
+	if err := initx.Run(root, initx.Options{}); err != nil {
+		t.Fatalf("init: %v", err)
+	}
+	if err := Create(root, state.Question{ID: "q-1", Prompt: "First?", Kind: "clarification"}); err != nil {
+		t.Fatalf("Create() first error = %v", err)
+	}
+
+	if err := Create(root, state.Question{ID: "q-1", Prompt: "Duplicate?", Kind: "clarification"}); err == nil {
+		t.Fatal("Create() duplicate error = nil, want error")
+	}
+
+	st, err := store.New(root).LoadState()
+	if err != nil {
+		t.Fatalf("LoadState() error = %v", err)
+	}
+	if len(st.Questions) != 1 {
+		t.Fatalf("Questions length = %d, want 1", len(st.Questions))
+	}
+}
+
 func TestQuestionAnswerRecordsDecision(t *testing.T) {
 	root := testutil.TempRepo(t)
 	if err := initx.Run(root, initx.Options{}); err != nil {
@@ -74,5 +118,46 @@ func TestQuestionAnswerRecordsDecision(t *testing.T) {
 	}
 	if st.Decisions[0].QuestionID != "q1" {
 		t.Fatalf("Decision.QuestionID = %q, want %q", st.Decisions[0].QuestionID, "q1")
+	}
+}
+
+func TestQuestionAnswerRejectsAlreadyAnsweredQuestion(t *testing.T) {
+	root := testutil.TempRepo(t)
+	if err := initx.Run(root, initx.Options{}); err != nil {
+		t.Fatalf("init: %v", err)
+	}
+	if err := Create(root, state.Question{ID: "q1", Prompt: "Which path?", Kind: "clarification"}); err != nil {
+		t.Fatalf("Create() error = %v", err)
+	}
+	if err := Answer(root, "q1", "Use repo-local state"); err != nil {
+		t.Fatalf("Answer() first error = %v", err)
+	}
+
+	if err := Answer(root, "q1", "Use shared state"); err == nil {
+		t.Fatal("Answer() second error = nil, want error")
+	}
+
+	st, err := store.New(root).LoadState()
+	if err != nil {
+		t.Fatalf("LoadState() error = %v", err)
+	}
+	if st.Questions[0].Answer != "Use repo-local state" {
+		t.Fatalf("Question.Answer = %q, want %q", st.Questions[0].Answer, "Use repo-local state")
+	}
+	if len(st.Decisions) != 1 {
+		t.Fatalf("Decisions length = %d, want 1", len(st.Decisions))
+	}
+	events, err := store.New(root).LoadEvents()
+	if err != nil {
+		t.Fatalf("LoadEvents() error = %v", err)
+	}
+	answeredEvents := 0
+	for _, event := range events {
+		if event.Type == "question.answered" {
+			answeredEvents++
+		}
+	}
+	if answeredEvents != 1 {
+		t.Fatalf("question.answered events = %d, want 1", answeredEvents)
 	}
 }

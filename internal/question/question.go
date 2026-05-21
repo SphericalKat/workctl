@@ -2,6 +2,8 @@ package question
 
 import (
 	"fmt"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/sphericalkat/workctl/internal/state"
@@ -22,7 +24,9 @@ func Create(root string, q state.Question) error {
 	}
 
 	if q.ID == "" {
-		q.ID = generatedID("q")
+		q.ID = nextQuestionID(st.Questions)
+	} else if hasQuestionID(st.Questions, q.ID) {
+		return fmt.Errorf("question %q already exists", q.ID)
 	}
 	q.Status = "pending"
 	st.Questions = append(st.Questions, q)
@@ -76,6 +80,9 @@ func Answer(root string, id string, answer string) error {
 	found := false
 	for i := range st.Questions {
 		if st.Questions[i].ID == id {
+			if st.Questions[i].Status == "answered" {
+				return fmt.Errorf("question %q already answered", id)
+			}
 			st.Questions[i].Status = "answered"
 			st.Questions[i].Answer = answer
 			found = true
@@ -120,6 +127,28 @@ func Answer(root string, id string, answer string) error {
 	})
 }
 
-func generatedID(prefix string) string {
-	return fmt.Sprintf("%s-%d", prefix, time.Now().UTC().UnixNano())
+func hasQuestionID(questions []state.Question, id string) bool {
+	for _, question := range questions {
+		if question.ID == id {
+			return true
+		}
+	}
+	return false
+}
+
+func nextQuestionID(questions []state.Question) string {
+	maxID := 0
+	for _, question := range questions {
+		if !strings.HasPrefix(question.ID, "q-") {
+			continue
+		}
+		n, err := strconv.Atoi(strings.TrimPrefix(question.ID, "q-"))
+		if err != nil {
+			continue
+		}
+		if n > maxID {
+			maxID = n
+		}
+	}
+	return fmt.Sprintf("q-%d", maxID+1)
 }
