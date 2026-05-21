@@ -33,7 +33,10 @@ func Record(root string, in Input) error {
 		Summary:    in.Summary,
 		RecordedAt: now,
 	})
-	if err := s.AppendEvent(state.Event{
+	if err := s.SaveState(st); err != nil {
+		return err
+	}
+	return s.AppendEvent(state.Event{
 		ID:        "evt-" + in.ID,
 		Type:      "decision.recorded",
 		Actor:     "workctl",
@@ -42,8 +45,5 @@ func Record(root string, in Input) error {
 			"decision_id": in.ID,
 			"summary":     in.Summary,
 		},
-	}); err != nil {
-		return err
-	}
-	return s.SaveState(st)
+	})
 }

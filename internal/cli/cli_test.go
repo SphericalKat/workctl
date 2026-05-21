@@ -144,3 +144,50 @@ func TestRunDecisionRecordAndList(t *testing.T) {
 		t.Fatalf("decision list output missing decision: %q", listOut.String())
 	}
 }
+
+func TestRunRejectsUnexpectedPositionalArgs(t *testing.T) {
+	root := testutil.TempRepo(t)
+	if err := initx.Run(root, initx.Options{}); err != nil {
+		t.Fatalf("init: %v", err)
+	}
+	tests := []struct {
+		name string
+		args []string
+	}{
+		{
+			name: "status",
+			args: []string{"status", "extra"},
+		},
+		{
+			name: "event list",
+			args: []string{"event", "list", "extra"},
+		},
+		{
+			name: "decision record",
+			args: []string{"decision", "record", "--id", "d1", "--summary", "Use repo-local state", "extra"},
+		},
+		{
+			name: "decision list",
+			args: []string{"decision", "list", "extra"},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var stdout, stderr bytes.Buffer
+			code := Run(Config{
+				Args:   tt.args,
+				Stdout: &stdout,
+				Stderr: &stderr,
+				Cwd:    root,
+			})
+
+			if code != 2 {
+				t.Fatalf("Run() code = %d, want 2; stdout = %q; stderr = %q", code, stdout.String(), stderr.String())
+			}
+			if !strings.Contains(stderr.String(), "unexpected argument") {
+				t.Fatalf("stderr missing unexpected argument error: %q", stderr.String())
+			}
+		})
+	}
+}

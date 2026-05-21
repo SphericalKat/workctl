@@ -62,6 +62,9 @@ func runStatus(cfg Config, args []string) int {
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
+	if rejectUnexpectedArgs(cfg, "workctl status", fs.Args()) {
+		return 2
+	}
 
 	st, err := store.New(rootFromConfig(cfg)).LoadState()
 	if err != nil {
@@ -91,6 +94,9 @@ func runEvent(cfg Config, args []string) int {
 	fs.SetOutput(cfg.Stderr)
 	jsonOut := fs.Bool("json", false, "")
 	if err := fs.Parse(args[1:]); err != nil {
+		return 2
+	}
+	if rejectUnexpectedArgs(cfg, "workctl event list", fs.Args()) {
 		return 2
 	}
 
@@ -137,6 +143,9 @@ func runDecisionRecord(cfg Config, args []string) int {
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
+	if rejectUnexpectedArgs(cfg, "workctl decision record", fs.Args()) {
+		return 2
+	}
 	if *id == "" {
 		_, _ = fmt.Fprintln(cfg.Stderr, "workctl decision record: --id is required")
 		return 2
@@ -164,6 +173,9 @@ func runDecisionList(cfg Config, args []string) int {
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
+	if rejectUnexpectedArgs(cfg, "workctl decision list", fs.Args()) {
+		return 2
+	}
 
 	st, err := store.New(rootFromConfig(cfg)).LoadState()
 	if err != nil {
@@ -188,6 +200,14 @@ func rootFromConfig(cfg Config) string {
 		return cfg.Cwd
 	}
 	return "."
+}
+
+func rejectUnexpectedArgs(cfg Config, command string, args []string) bool {
+	if len(args) == 0 {
+		return false
+	}
+	_, _ = fmt.Fprintf(cfg.Stderr, "%s: unexpected argument %q\n", command, args[0])
+	return true
 }
 
 func printHelp(w io.Writer) {
