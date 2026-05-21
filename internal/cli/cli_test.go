@@ -311,6 +311,58 @@ func TestRunWorkRejectsUnknownSubcommand(t *testing.T) {
 	}
 }
 
+func TestRunGateRunCommand(t *testing.T) {
+	root := testutil.TempRepo(t)
+	if err := initx.Run(root, initx.Options{}); err != nil {
+		t.Fatalf("init: %v", err)
+	}
+
+	if code, stderr := runCLI(root, "gate", "run", "W001", "--", "go", "version"); code != 0 {
+		t.Fatalf("gate run code = %d, want 0; stderr = %q", code, stderr)
+	}
+
+	st, err := store.New(root).LoadState()
+	if err != nil {
+		t.Fatalf("LoadState() error = %v", err)
+	}
+	if len(st.Gates) != 1 {
+		t.Fatalf("Gates length = %d, want 1", len(st.Gates))
+	}
+	if st.Gates[0].WorkID != "W001" || st.Gates[0].Command != "go version" || st.Gates[0].Status != "passed" {
+		t.Fatalf("gate run = %+v, want passed go version for W001", st.Gates[0])
+	}
+}
+
+func TestRunGateRunRejectsMalformedArgs(t *testing.T) {
+	root := testutil.TempRepo(t)
+	if err := initx.Run(root, initx.Options{}); err != nil {
+		t.Fatalf("init: %v", err)
+	}
+
+	tests := []struct {
+		name string
+		args []string
+		want string
+	}{
+		{name: "missing work id", args: []string{"gate", "run"}, want: "work id is required"},
+		{name: "missing separator", args: []string{"gate", "run", "W001", "go", "version"}, want: "-- separator is required"},
+		{name: "missing command", args: []string{"gate", "run", "W001", "--"}, want: "command is required"},
+		{name: "unknown subcommand", args: []string{"gate", "nope"}, want: "unknown subcommand"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			code, stderr := runCLI(root, tt.args...)
+			if code != 2 {
+				t.Fatalf("Run() code = %d, want 2; stderr = %q", code, stderr)
+			}
+			if !strings.Contains(stderr, tt.want) {
+				t.Fatalf("stderr missing %q: %q", tt.want, stderr)
+			}
+		})
+	}
+}
+
 func TestRunContractCommands(t *testing.T) {
 	root := testutil.TempRepo(t)
 	if err := initx.Run(root, initx.Options{}); err != nil {

@@ -10,6 +10,7 @@ import (
 	"github.com/sphericalkat/workctl/internal/contextpack"
 	"github.com/sphericalkat/workctl/internal/contract"
 	"github.com/sphericalkat/workctl/internal/decision"
+	"github.com/sphericalkat/workctl/internal/gate"
 	"github.com/sphericalkat/workctl/internal/initx"
 	"github.com/sphericalkat/workctl/internal/intake"
 	"github.com/sphericalkat/workctl/internal/question"
@@ -69,10 +70,55 @@ func Run(cfg Config) int {
 		return runWork(cfg, cfg.Args[1:])
 	case "contract":
 		return runContract(cfg, cfg.Args[1:])
+	case "gate":
+		return runGate(cfg, cfg.Args[1:])
 	default:
 		_, _ = fmt.Fprintf(cfg.Stderr, "workctl: unknown command %q\n", cfg.Args[0])
 		return 2
 	}
+}
+
+func runGate(cfg Config, args []string) int {
+	if len(args) == 0 {
+		_, _ = fmt.Fprintln(cfg.Stderr, "workctl gate: expected subcommand run")
+		return 2
+	}
+	switch args[0] {
+	case "run":
+		return runGateRun(cfg, args[1:])
+	default:
+		_, _ = fmt.Fprintf(cfg.Stderr, "workctl gate: unknown subcommand %q\n", args[0])
+		return 2
+	}
+}
+
+func runGateRun(cfg Config, args []string) int {
+	if len(args) == 0 {
+		_, _ = fmt.Fprintln(cfg.Stderr, "workctl gate run: work id is required")
+		return 2
+	}
+	if len(args) == 1 || args[1] != "--" {
+		_, _ = fmt.Fprintln(cfg.Stderr, "workctl gate run: -- separator is required")
+		return 2
+	}
+	if len(args) == 2 {
+		_, _ = fmt.Fprintln(cfg.Stderr, "workctl gate run: command is required")
+		return 2
+	}
+
+	run, err := gate.Run(rootFromConfig(cfg), args[0], gate.Command{
+		Name: args[2],
+		Args: args[3:],
+	})
+	if err != nil {
+		_, _ = fmt.Fprintf(cfg.Stderr, "workctl gate run: %v\n", err)
+		return 1
+	}
+	writeLine(cfg.Stdout, "Gate %s %s", run.ID, run.Status)
+	if run.ExitCode != 0 {
+		return run.ExitCode
+	}
+	return 0
 }
 
 func runAgent(cfg Config, args []string) int {
