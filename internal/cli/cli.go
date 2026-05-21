@@ -13,6 +13,7 @@ import (
 	"github.com/sphericalkat/workctl/internal/question"
 	"github.com/sphericalkat/workctl/internal/state"
 	"github.com/sphericalkat/workctl/internal/store"
+	"github.com/sphericalkat/workctl/internal/work"
 )
 
 type Config struct {
@@ -60,10 +61,224 @@ func Run(cfg Config) int {
 		return runApproval(cfg, cfg.Args[1:])
 	case "decision":
 		return runDecision(cfg, cfg.Args[1:])
+	case "work":
+		return runWork(cfg, cfg.Args[1:])
 	default:
 		_, _ = fmt.Fprintf(cfg.Stderr, "workctl: unknown command %q\n", cfg.Args[0])
 		return 2
 	}
+}
+
+func runWork(cfg Config, args []string) int {
+	if len(args) == 0 {
+		_, _ = fmt.Fprintln(cfg.Stderr, "workctl work: expected subcommand create, next, claim, context, submit, or complete")
+		return 2
+	}
+	switch args[0] {
+	case "create":
+		return runWorkCreate(cfg, args[1:])
+	case "next":
+		return runWorkNext(cfg, args[1:])
+	case "claim":
+		return runWorkClaim(cfg, args[1:])
+	case "context":
+		return runWorkContext(cfg, args[1:])
+	case "submit":
+		return runWorkSubmit(cfg, args[1:])
+	case "complete":
+		return runWorkComplete(cfg, args[1:])
+	default:
+		_, _ = fmt.Fprintf(cfg.Stderr, "workctl work: unknown subcommand %q\n", args[0])
+		return 2
+	}
+}
+
+func runWorkCreate(cfg Config, args []string) int {
+	fs := flag.NewFlagSet("work create", flag.ContinueOnError)
+	fs.SetOutput(cfg.Stderr)
+	id := fs.String("id", "", "")
+	kind := fs.String("kind", "", "")
+	role := fs.String("role", "", "")
+	title := fs.String("title", "", "")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	if rejectUnexpectedArgs(cfg, "workctl work create", fs.Args()) {
+		return 2
+	}
+	if *id == "" {
+		_, _ = fmt.Fprintln(cfg.Stderr, "workctl work create: --id is required")
+		return 2
+	}
+	if *kind == "" {
+		_, _ = fmt.Fprintln(cfg.Stderr, "workctl work create: --kind is required")
+		return 2
+	}
+	if *role == "" {
+		_, _ = fmt.Fprintln(cfg.Stderr, "workctl work create: --role is required")
+		return 2
+	}
+	if *title == "" {
+		_, _ = fmt.Fprintln(cfg.Stderr, "workctl work create: --title is required")
+		return 2
+	}
+	if err := work.Create(rootFromConfig(cfg), state.WorkItem{
+		ID:     *id,
+		Kind:   state.WorkKind(*kind),
+		Role:   state.Role(*role),
+		Status: state.WorkPending,
+		Title:  *title,
+	}); err != nil {
+		_, _ = fmt.Fprintf(cfg.Stderr, "workctl work create: %v\n", err)
+		return 1
+	}
+	writeLine(cfg.Stdout, "Created work %s", *id)
+	return 0
+}
+
+func runWorkNext(cfg Config, args []string) int {
+	fs := flag.NewFlagSet("work next", flag.ContinueOnError)
+	fs.SetOutput(cfg.Stderr)
+	role := fs.String("role", "", "")
+	jsonOut := fs.Bool("json", false, "")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	if rejectUnexpectedArgs(cfg, "workctl work next", fs.Args()) {
+		return 2
+	}
+	if *role == "" {
+		_, _ = fmt.Fprintln(cfg.Stderr, "workctl work next: --role is required")
+		return 2
+	}
+	items, err := work.Next(rootFromConfig(cfg), state.Role(*role))
+	if err != nil {
+		_, _ = fmt.Fprintf(cfg.Stderr, "workctl work next: %v\n", err)
+		return 1
+	}
+	if *jsonOut {
+		if err := writeJSON(cfg.Stdout, items); err != nil {
+			_, _ = fmt.Fprintf(cfg.Stderr, "workctl work next: %v\n", err)
+			return 1
+		}
+		return 0
+	}
+	for _, item := range items {
+		writeLine(cfg.Stdout, "%s\t%s\t%s", item.ID, item.Status, item.Title)
+	}
+	return 0
+}
+
+func runWorkClaim(cfg Config, args []string) int {
+	if len(args) == 0 {
+		_, _ = fmt.Fprintln(cfg.Stderr, "workctl work claim: id is required")
+		return 2
+	}
+	id := args[0]
+	fs := flag.NewFlagSet("work claim", flag.ContinueOnError)
+	fs.SetOutput(cfg.Stderr)
+	agent := fs.String("agent", "", "")
+	if err := fs.Parse(args[1:]); err != nil {
+		return 2
+	}
+	if rejectUnexpectedArgs(cfg, "workctl work claim", fs.Args()) {
+		return 2
+	}
+	if *agent == "" {
+		_, _ = fmt.Fprintln(cfg.Stderr, "workctl work claim: --agent is required")
+		return 2
+	}
+	if err := work.Claim(rootFromConfig(cfg), id, *agent); err != nil {
+		_, _ = fmt.Fprintf(cfg.Stderr, "workctl work claim: %v\n", err)
+		return 1
+	}
+	writeLine(cfg.Stdout, "Claimed work %s", id)
+	return 0
+}
+
+func runWorkContext(cfg Config, args []string) int {
+	if len(args) == 0 {
+		_, _ = fmt.Fprintln(cfg.Stderr, "workctl work context: id is required")
+		return 2
+	}
+	id := args[0]
+	fs := flag.NewFlagSet("work context", flag.ContinueOnError)
+	fs.SetOutput(cfg.Stderr)
+	jsonOut := fs.Bool("json", false, "")
+	if err := fs.Parse(args[1:]); err != nil {
+		return 2
+	}
+	if rejectUnexpectedArgs(cfg, "workctl work context", fs.Args()) {
+		return 2
+	}
+	item, err := work.Context(rootFromConfig(cfg), id)
+	if err != nil {
+		_, _ = fmt.Fprintf(cfg.Stderr, "workctl work context: %v\n", err)
+		return 1
+	}
+	if *jsonOut {
+		if err := writeJSON(cfg.Stdout, item); err != nil {
+			_, _ = fmt.Fprintf(cfg.Stderr, "workctl work context: %v\n", err)
+			return 1
+		}
+		return 0
+	}
+	writeLine(cfg.Stdout, "%s\t%s\t%s", item.ID, item.Status, item.Title)
+	return 0
+}
+
+func runWorkSubmit(cfg Config, args []string) int {
+	if len(args) == 0 {
+		_, _ = fmt.Fprintln(cfg.Stderr, "workctl work submit: id is required")
+		return 2
+	}
+	id := args[0]
+	fs := flag.NewFlagSet("work submit", flag.ContinueOnError)
+	fs.SetOutput(cfg.Stderr)
+	evidenceType := fs.String("evidence-type", "", "")
+	summary := fs.String("summary", "", "")
+	path := fs.String("path", "", "")
+	if err := fs.Parse(args[1:]); err != nil {
+		return 2
+	}
+	if rejectUnexpectedArgs(cfg, "workctl work submit", fs.Args()) {
+		return 2
+	}
+	if *evidenceType == "" {
+		_, _ = fmt.Fprintln(cfg.Stderr, "workctl work submit: --evidence-type is required")
+		return 2
+	}
+	if *summary == "" && *path == "" {
+		_, _ = fmt.Fprintln(cfg.Stderr, "workctl work submit: --summary or --path is required")
+		return 2
+	}
+	if err := work.Submit(rootFromConfig(cfg), id, state.Evidence{
+		Type:    *evidenceType,
+		Summary: *summary,
+		Path:    *path,
+	}); err != nil {
+		_, _ = fmt.Fprintf(cfg.Stderr, "workctl work submit: %v\n", err)
+		return 1
+	}
+	writeLine(cfg.Stdout, "Submitted work %s", id)
+	return 0
+}
+
+func runWorkComplete(cfg Config, args []string) int {
+	if len(args) != 1 {
+		if len(args) > 1 {
+			_, _ = fmt.Fprintf(cfg.Stderr, "workctl work complete: unexpected argument %q\n", args[1])
+		} else {
+			_, _ = fmt.Fprintln(cfg.Stderr, "workctl work complete: id is required")
+		}
+		return 2
+	}
+	if err := work.Complete(rootFromConfig(cfg), args[0]); err != nil {
+		_, _ = fmt.Fprintf(cfg.Stderr, "workctl work complete: %v\n", err)
+		return 1
+	}
+	writeLine(cfg.Stdout, "Completed work %s", args[0])
+	return 0
 }
 
 func runIntake(cfg Config, args []string) int {

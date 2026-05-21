@@ -1,0 +1,213 @@
+package work
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/sphericalkat/workctl/internal/initx"
+	"github.com/sphericalkat/workctl/internal/state"
+	"github.com/sphericalkat/workctl/internal/store"
+	"github.com/sphericalkat/workctl/internal/testutil"
+)
+
+func TestCreateWorkItemPersistsPendingWork(t *testing.T) {
+	root := initializedRepo(t)
+
+	err := Create(root, state.WorkItem{
+		ID:     "W001",
+		Kind:   state.WorkImplementation,
+		Role:   state.RoleWorker,
+		Status: state.WorkPending,
+		Title:  "Implement work items",
+	})
+
+	if err != nil {
+		t.Fatalf("Create() error = %v", err)
+	}
+	st, err := store.New(root).LoadState()
+	if err != nil {
+		t.Fatalf("LoadState() error = %v", err)
+	}
+	if len(st.Work) != 1 {
+		t.Fatalf("Work length = %d, want 1", len(st.Work))
+	}
+	item := st.Work[0]
+	if item.ID != "W001" || item.Status != state.WorkPending || item.Kind != state.WorkImplementation || item.Role != state.RoleWorker {
+		t.Fatalf("stored work item = %+v", item)
+	}
+	if item.CreatedAt == "" || item.UpdatedAt == "" {
+		t.Fatalf("expected timestamps to be set, got CreatedAt=%q UpdatedAt=%q", item.CreatedAt, item.UpdatedAt)
+	}
+}
+
+func TestNextReturnsReadyWorkForRole(t *testing.T) {
+	root := initializedRepo(t)
+	writeState(t, root, func(st *state.State) {
+		st.Work = []state.WorkItem{
+			{ID: "W001", Kind: state.WorkImplementation, Role: state.RoleWorker, Status: state.WorkReady, Title: "Ready worker"},
+			{ID: "W002", Kind: state.WorkResearch, Role: state.RoleScout, Status: state.WorkReady, Title: "Ready scout"},
+			{ID: "W003", Kind: state.WorkReview, Role: state.RoleWorker, Status: state.WorkPending, Title: "Pending worker"},
+		}
+	})
+
+	items, err := Next(root, state.RoleWorker)
+
+	if err != nil {
+		t.Fatalf("Next() error = %v", err)
+	}
+	if len(items) != 1 {
+		t.Fatalf("Next() returned %d items, want 1: %+v", len(items), items)
+	}
+	if items[0].ID != "W001" {
+		t.Fatalf("Next()[0].ID = %q, want W001", items[0].ID)
+	}
+}
+
+func TestClaimOnlyClaimsReadyWork(t *testing.T) {
+	root := initializedRepo(t)
+	writeState(t, root, func(st *state.State) {
+		st.Work = []state.WorkItem{
+			{ID: "W001", Kind: state.WorkImplementation, Role: state.RoleWorker, Status: state.WorkReady, Title: "Ready worker"},
+			{ID: "W002", Kind: state.WorkImplementation, Role: state.RoleWorker, Status: state.WorkPending, Title: "Pending worker"},
+		}
+	})
+
+	if err := Claim(root, "W001", "codex-worker-1"); err != nil {
+		t.Fatalf("Claim() ready error = %v", err)
+	}
+	if err := Claim(root, "W002", "codex-worker-2"); err == nil {
+		t.Fatal("Claim() pending error = nil, want error")
+	}
+	st, err := store.New(root).LoadState()
+	if err != nil {
+		t.Fatalf("LoadState() error = %v", err)
+	}
+	claimed := findWork(t, st, "W001")
+	if claimed.Status != state.WorkClaimed {
+		t.Fatalf("claimed status = %q, want %q", claimed.Status, state.WorkClaimed)
+	}
+	if claimed.ClaimedBy != "codex-worker-1" || claimed.ClaimedAt == "" {
+		t.Fatalf("claim fields not set: %+v", claimed)
+	}
+	pending := findWork(t, st, "W002")
+	if pending.Status != state.WorkPending || pending.ClaimedBy != "" {
+		t.Fatalf("pending item changed unexpectedly: %+v", pending)
+	}
+}
+
+func TestSubmitMovesWorkToNeedsReview(t *testing.T) {
+	root := initializedRepo(t)
+	writeState(t, root, func(st *state.State) {
+		st.Work = []state.WorkItem{
+			{ID: "W001", Kind: state.WorkImplementation, Role: state.RoleWorker, Status: state.WorkClaimed, Title: "Claimed worker"},
+		}
+	})
+
+	err := Submit(root, "W001", state.Evidence{
+		Type:    "note",
+		Summary: "Implemented work package",
+	})
+
+	if err != nil {
+		t.Fatalf("Submit() error = %v", err)
+	}
+	st, err := store.New(root).LoadState()
+	if err != nil {
+		t.Fatalf("LoadState() error = %v", err)
+	}
+	item := findWork(t, st, "W001")
+	if item.Status != state.WorkNeedsReview {
+		t.Fatalf("status = %q, want %q", item.Status, state.WorkNeedsReview)
+	}
+	if len(item.Evidence) != 1 {
+		t.Fatalf("Evidence length = %d, want 1", len(item.Evidence))
+	}
+	if item.Evidence[0].Type != "note" || item.Evidence[0].Summary != "Implemented work package" || item.Evidence[0].CreatedAt == "" {
+		t.Fatalf("stored evidence = %+v", item.Evidence[0])
+	}
+}
+
+func TestCompleteRequiresPassingGates(t *testing.T) {
+	root := initializedRepo(t)
+	writeState(t, root, func(st *state.State) {
+		st.Work = []state.WorkItem{
+			{ID: "W001", Kind: state.WorkImplementation, Role: state.RoleWorker, Status: state.WorkNeedsReview, Title: "Needs gates", Gates: []string{"go test ./..."}},
+			{ID: "W002", Kind: state.WorkImplementation, Role: state.RoleWorker, Status: state.WorkNeedsReview, Title: "Waived gates", Gates: []string{"go test ./..."}, Evidence: []state.Evidence{{Type: "approval-waiver", Summary: "Coordinator waived gates"}}},
+		}
+		st.Gates = []state.GateRun{
+			{ID: "gate-1", WorkID: "W001", Command: "go test ./...", Status: "failed", ExitCode: 1},
+		}
+	})
+
+	if err := Complete(root, "W001"); err == nil {
+		t.Fatal("Complete() error = nil, want missing passing gate error")
+	}
+	writeState(t, root, func(st *state.State) {
+		st.Gates = append(st.Gates, state.GateRun{ID: "gate-2", WorkID: "W001", Command: "go test ./...", Status: "passed", ExitCode: 0})
+	})
+	if err := Complete(root, "W001"); err != nil {
+		t.Fatalf("Complete() with passing gate error = %v", err)
+	}
+	if err := Complete(root, "W002"); err != nil {
+		t.Fatalf("Complete() with approval waiver error = %v", err)
+	}
+	st, err := store.New(root).LoadState()
+	if err != nil {
+		t.Fatalf("LoadState() error = %v", err)
+	}
+	if findWork(t, st, "W001").Status != state.WorkDone {
+		t.Fatalf("W001 status = %q, want done", findWork(t, st, "W001").Status)
+	}
+	if findWork(t, st, "W002").Status != state.WorkDone {
+		t.Fatalf("W002 status = %q, want done", findWork(t, st, "W002").Status)
+	}
+	events, err := store.New(root).LoadEvents()
+	if err != nil {
+		t.Fatalf("LoadEvents() error = %v", err)
+	}
+	if !hasEvent(events, "work.completed", "W001") {
+		t.Fatal("expected work.completed event for W001")
+	}
+}
+
+func initializedRepo(t *testing.T) string {
+	t.Helper()
+	root := testutil.TempRepo(t)
+	if err := initx.Run(root, initx.Options{}); err != nil {
+		t.Fatalf("init: %v", err)
+	}
+	return root
+}
+
+func writeState(t *testing.T, root string, mutate func(*state.State)) {
+	t.Helper()
+	s := store.New(root)
+	st, err := s.LoadState()
+	if err != nil {
+		t.Fatalf("LoadState() error = %v", err)
+	}
+	mutate(&st)
+	if err := s.SaveState(st); err != nil {
+		t.Fatalf("SaveState() error = %v", err)
+	}
+}
+
+func findWork(t *testing.T, st state.State, id string) state.WorkItem {
+	t.Helper()
+	for _, item := range st.Work {
+		if item.ID == id {
+			return item
+		}
+	}
+	t.Fatalf("work item %q not found", id)
+	return state.WorkItem{}
+}
+
+func hasEvent(events []state.Event, eventType string, workID string) bool {
+	for _, evt := range events {
+		if evt.Type == eventType && (workID == "" || strings.EqualFold(evt.WorkID, workID)) {
+			return true
+		}
+	}
+	return false
+}

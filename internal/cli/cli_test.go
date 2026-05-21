@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/sphericalkat/workctl/internal/initx"
+	"github.com/sphericalkat/workctl/internal/state"
 	"github.com/sphericalkat/workctl/internal/store"
 	"github.com/sphericalkat/workctl/internal/testutil"
 )
@@ -226,6 +227,90 @@ func TestRunQuestionCreateAllocatesIDsInQuestionPackage(t *testing.T) {
 	}
 }
 
+func TestRunWorkCommands(t *testing.T) {
+	root := testutil.TempRepo(t)
+	if err := initx.Run(root, initx.Options{}); err != nil {
+		t.Fatalf("init: %v", err)
+	}
+
+	if code, stderr := runCLI(root, "work", "create", "--id", "W001", "--kind", "implementation", "--role", "worker", "--title", "Implement work package"); code != 0 {
+		t.Fatalf("work create code = %d, want 0; stderr = %q", code, stderr)
+	}
+	st, err := store.New(root).LoadState()
+	if err != nil {
+		t.Fatalf("LoadState() error = %v", err)
+	}
+	if len(st.Work) != 1 || st.Work[0].Status != state.WorkPending {
+		t.Fatalf("created work = %+v, want one pending item", st.Work)
+	}
+	st.Work[0].Status = state.WorkReady
+	if err := store.New(root).SaveState(st); err != nil {
+		t.Fatalf("SaveState() error = %v", err)
+	}
+
+	nextCode, nextErr, nextOut := runCLIWithOutput(root, "work", "next", "--role", "worker", "--json")
+	if nextCode != 0 {
+		t.Fatalf("work next code = %d, want 0; stderr = %q", nextCode, nextErr)
+	}
+	if !strings.Contains(nextOut, `"id": "W001"`) {
+		t.Fatalf("work next output missing W001: %q", nextOut)
+	}
+	if code, stderr := runCLI(root, "work", "claim", "W001", "--agent", "codex-worker-1"); code != 0 {
+		t.Fatalf("work claim code = %d, want 0; stderr = %q", code, stderr)
+	}
+	contextCode, contextErr, contextOut := runCLIWithOutput(root, "work", "context", "W001", "--json")
+	if contextCode != 0 {
+		t.Fatalf("work context code = %d, want 0; stderr = %q", contextCode, contextErr)
+	}
+	if !strings.Contains(contextOut, `"claimed_by": "codex-worker-1"`) {
+		t.Fatalf("work context output missing claim: %q", contextOut)
+	}
+	if code, stderr := runCLI(root, "work", "submit", "W001", "--evidence-type", "note", "--summary", "Implemented work package"); code != 0 {
+		t.Fatalf("work submit code = %d, want 0; stderr = %q", code, stderr)
+	}
+	st, err = store.New(root).LoadState()
+	if err != nil {
+		t.Fatalf("LoadState() error = %v", err)
+	}
+	st.Work[0].Gates = []string{"go test ./..."}
+	st.Gates = append(st.Gates, state.GateRun{
+		ID:       "gate-1",
+		WorkID:   "W001",
+		Command:  "go test ./...",
+		Status:   "passed",
+		ExitCode: 0,
+	})
+	if err := store.New(root).SaveState(st); err != nil {
+		t.Fatalf("SaveState() error = %v", err)
+	}
+	if code, stderr := runCLI(root, "work", "complete", "W001"); code != 0 {
+		t.Fatalf("work complete code = %d, want 0; stderr = %q", code, stderr)
+	}
+	st, err = store.New(root).LoadState()
+	if err != nil {
+		t.Fatalf("LoadState() error = %v", err)
+	}
+	if st.Work[0].Status != state.WorkDone {
+		t.Fatalf("work status = %q, want done", st.Work[0].Status)
+	}
+}
+
+func TestRunWorkRejectsUnknownSubcommand(t *testing.T) {
+	root := testutil.TempRepo(t)
+	if err := initx.Run(root, initx.Options{}); err != nil {
+		t.Fatalf("init: %v", err)
+	}
+
+	code, stderr := runCLI(root, "work", "nope")
+
+	if code != 2 {
+		t.Fatalf("Run() code = %d, want 2; stderr = %q", code, stderr)
+	}
+	if !strings.Contains(stderr, "unknown subcommand") {
+		t.Fatalf("stderr missing unknown subcommand error: %q", stderr)
+	}
+}
+
 func TestRunRejectsUnexpectedPositionalArgs(t *testing.T) {
 	root := testutil.TempRepo(t)
 	if err := initx.Run(root, initx.Options{}); err != nil {
@@ -262,6 +347,30 @@ func TestRunRejectsUnexpectedPositionalArgs(t *testing.T) {
 		{
 			name: "approval list",
 			args: []string{"approval", "list", "extra"},
+		},
+		{
+			name: "work create",
+			args: []string{"work", "create", "--id", "W001", "--kind", "implementation", "--role", "worker", "--title", "Implement", "extra"},
+		},
+		{
+			name: "work next",
+			args: []string{"work", "next", "--role", "worker", "extra"},
+		},
+		{
+			name: "work claim",
+			args: []string{"work", "claim", "W001", "--agent", "codex-worker-1", "extra"},
+		},
+		{
+			name: "work context",
+			args: []string{"work", "context", "W001", "--json", "extra"},
+		},
+		{
+			name: "work submit",
+			args: []string{"work", "submit", "W001", "--evidence-type", "note", "--summary", "Implemented", "extra"},
+		},
+		{
+			name: "work complete",
+			args: []string{"work", "complete", "W001", "extra"},
 		},
 	}
 
