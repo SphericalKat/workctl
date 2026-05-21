@@ -1,0 +1,59 @@
+package initx
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"time"
+
+	"github.com/sphericalkat/workctl/internal/protocol"
+	"github.com/sphericalkat/workctl/internal/state"
+	"github.com/sphericalkat/workctl/internal/store"
+)
+
+type Options struct {
+	TrackWorkctlDir bool
+}
+
+func Run(root string, opts Options) error {
+	s := store.New(root)
+	if err := s.EnsureDirs(); err != nil {
+		return err
+	}
+
+	now := time.Now().UTC().Format(time.RFC3339)
+	config := fmt.Sprintf("track_workctl_dir: %t\n", opts.TrackWorkctlDir)
+	if err := os.WriteFile(s.ConfigPath(), []byte(config), 0644); err != nil {
+		return fmt.Errorf("writing config: %w", err)
+	}
+
+	st := state.State{
+		SchemaVersion: "1.0.0",
+		Project:       filepath.Base(root),
+		InitializedAt: now,
+		Config: state.StateConfig{
+			TrackWorkctlDir: opts.TrackWorkctlDir,
+		},
+	}
+	if err := s.AppendEvent(state.Event{
+		ID:        "evt-init",
+		Type:      "repo.initialized",
+		Actor:     "workctl",
+		CreatedAt: now,
+	}); err != nil {
+		return err
+	}
+	if err := s.SaveState(st); err != nil {
+		return err
+	}
+
+	if err := os.WriteFile(filepath.Join(s.WorkctlDir(), "protocol", "agent-protocol.md"), []byte(protocol.AgentProtocol), 0644); err != nil {
+		return fmt.Errorf("writing protocol: %w", err)
+	}
+	for name, body := range protocol.RoleSkills {
+		if err := os.WriteFile(filepath.Join(s.WorkctlDir(), "skills", name), []byte(body), 0644); err != nil {
+			return fmt.Errorf("writing skill %s: %w", name, err)
+		}
+	}
+	return nil
+}

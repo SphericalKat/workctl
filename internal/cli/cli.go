@@ -3,6 +3,8 @@ package cli
 import (
 	"fmt"
 	"io"
+
+	"github.com/sphericalkat/workctl/internal/initx"
 )
 
 type Config struct {
@@ -26,6 +28,17 @@ func Run(cfg Config) int {
 	switch cfg.Args[0] {
 	case "help", "--help", "-h":
 		printHelp(cfg.Stdout)
+		return 0
+	case "init":
+		root := cfg.Cwd
+		if root == "" {
+			root = "."
+		}
+		if err := initx.Run(root, initx.Options{TrackWorkctlDir: true}); err != nil {
+			_, _ = fmt.Fprintf(cfg.Stderr, "workctl init: %v\n", err)
+			return 1
+		}
+		writeLine(cfg.Stdout, "Initialized workctl in %s", root)
 		return 0
 	default:
 		_, _ = fmt.Fprintf(cfg.Stderr, "workctl: unknown command %q\n", cfg.Args[0])
