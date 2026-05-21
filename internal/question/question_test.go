@@ -1,0 +1,78 @@
+package question
+
+import (
+	"testing"
+
+	"github.com/sphericalkat/workctl/internal/initx"
+	"github.com/sphericalkat/workctl/internal/state"
+	"github.com/sphericalkat/workctl/internal/store"
+	"github.com/sphericalkat/workctl/internal/testutil"
+)
+
+func TestQuestionCreateBlocksWorkItem(t *testing.T) {
+	root := testutil.TempRepo(t)
+	if err := initx.Run(root, initx.Options{}); err != nil {
+		t.Fatalf("init: %v", err)
+	}
+	s := store.New(root)
+	st, err := s.LoadState()
+	if err != nil {
+		t.Fatalf("LoadState() error = %v", err)
+	}
+	st.Work = append(st.Work, state.WorkItem{
+		ID:     "w1",
+		Status: state.WorkReady,
+	})
+	if err := s.SaveState(st); err != nil {
+		t.Fatalf("SaveState() error = %v", err)
+	}
+
+	if err := Create(root, state.Question{ID: "q1", WorkID: "w1", Prompt: "Which path?", Kind: "clarification"}); err != nil {
+		t.Fatalf("Create() error = %v", err)
+	}
+
+	st, err = s.LoadState()
+	if err != nil {
+		t.Fatalf("LoadState() error = %v", err)
+	}
+	if len(st.Questions) != 1 {
+		t.Fatalf("Questions length = %d, want 1", len(st.Questions))
+	}
+	if st.Questions[0].Status != "pending" {
+		t.Fatalf("Question.Status = %q, want %q", st.Questions[0].Status, "pending")
+	}
+	if st.Work[0].Status != state.WorkBlockedOnQuestion {
+		t.Fatalf("Work.Status = %q, want %q", st.Work[0].Status, state.WorkBlockedOnQuestion)
+	}
+}
+
+func TestQuestionAnswerRecordsDecision(t *testing.T) {
+	root := testutil.TempRepo(t)
+	if err := initx.Run(root, initx.Options{}); err != nil {
+		t.Fatalf("init: %v", err)
+	}
+	if err := Create(root, state.Question{ID: "q1", Prompt: "Which path?", Kind: "clarification"}); err != nil {
+		t.Fatalf("Create() error = %v", err)
+	}
+
+	if err := Answer(root, "q1", "Use repo-local state"); err != nil {
+		t.Fatalf("Answer() error = %v", err)
+	}
+
+	st, err := store.New(root).LoadState()
+	if err != nil {
+		t.Fatalf("LoadState() error = %v", err)
+	}
+	if st.Questions[0].Status != "answered" {
+		t.Fatalf("Question.Status = %q, want %q", st.Questions[0].Status, "answered")
+	}
+	if st.Questions[0].Answer != "Use repo-local state" {
+		t.Fatalf("Question.Answer = %q, want %q", st.Questions[0].Answer, "Use repo-local state")
+	}
+	if len(st.Decisions) != 1 {
+		t.Fatalf("Decisions length = %d, want 1", len(st.Decisions))
+	}
+	if st.Decisions[0].QuestionID != "q1" {
+		t.Fatalf("Decision.QuestionID = %q, want %q", st.Decisions[0].QuestionID, "q1")
+	}
+}

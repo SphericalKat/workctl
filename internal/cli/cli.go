@@ -4,9 +4,14 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"os"
 
+	"github.com/sphericalkat/workctl/internal/approval"
 	"github.com/sphericalkat/workctl/internal/decision"
 	"github.com/sphericalkat/workctl/internal/initx"
+	"github.com/sphericalkat/workctl/internal/intake"
+	"github.com/sphericalkat/workctl/internal/question"
+	"github.com/sphericalkat/workctl/internal/state"
 	"github.com/sphericalkat/workctl/internal/store"
 )
 
@@ -47,12 +52,297 @@ func Run(cfg Config) int {
 		return runStatus(cfg, cfg.Args[1:])
 	case "event":
 		return runEvent(cfg, cfg.Args[1:])
+	case "intake":
+		return runIntake(cfg, cfg.Args[1:])
+	case "question":
+		return runQuestion(cfg, cfg.Args[1:])
+	case "approval":
+		return runApproval(cfg, cfg.Args[1:])
 	case "decision":
 		return runDecision(cfg, cfg.Args[1:])
 	default:
 		_, _ = fmt.Fprintf(cfg.Stderr, "workctl: unknown command %q\n", cfg.Args[0])
 		return 2
 	}
+}
+
+func runIntake(cfg Config, args []string) int {
+	if len(args) == 0 {
+		_, _ = fmt.Fprintln(cfg.Stderr, "workctl intake: expected subcommand start, status, draft-scope, or approve-scope")
+		return 2
+	}
+	switch args[0] {
+	case "start":
+		return runIntakeStart(cfg, args[1:])
+	case "status":
+		return runIntakeStatus(cfg, args[1:])
+	case "draft-scope":
+		return runIntakeDraftScope(cfg, args[1:])
+	case "approve-scope":
+		return runIntakeApproveScope(cfg, args[1:])
+	default:
+		_, _ = fmt.Fprintf(cfg.Stderr, "workctl intake: unknown subcommand %q\n", args[0])
+		return 2
+	}
+}
+
+func runIntakeStart(cfg Config, args []string) int {
+	if len(args) != 1 {
+		if len(args) > 1 {
+			_, _ = fmt.Fprintf(cfg.Stderr, "workctl intake start: unexpected argument %q\n", args[1])
+		} else {
+			_, _ = fmt.Fprintln(cfg.Stderr, "workctl intake start: seed is required")
+		}
+		return 2
+	}
+	if err := intake.Start(rootFromConfig(cfg), args[0]); err != nil {
+		_, _ = fmt.Fprintf(cfg.Stderr, "workctl intake start: %v\n", err)
+		return 1
+	}
+	writeLine(cfg.Stdout, "Started intake")
+	return 0
+}
+
+func runIntakeStatus(cfg Config, args []string) int {
+	fs := flag.NewFlagSet("intake status", flag.ContinueOnError)
+	fs.SetOutput(cfg.Stderr)
+	jsonOut := fs.Bool("json", false, "")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	if rejectUnexpectedArgs(cfg, "workctl intake status", fs.Args()) {
+		return 2
+	}
+
+	current, err := intake.Status(rootFromConfig(cfg))
+	if err != nil {
+		_, _ = fmt.Fprintf(cfg.Stderr, "workctl intake status: %v\n", err)
+		return 1
+	}
+	if *jsonOut {
+		if err := writeJSON(cfg.Stdout, current); err != nil {
+			_, _ = fmt.Fprintf(cfg.Stderr, "workctl intake status: %v\n", err)
+			return 1
+		}
+		return 0
+	}
+	writeLine(cfg.Stdout, "%s", current.Status)
+	return 0
+}
+
+func runIntakeDraftScope(cfg Config, args []string) int {
+	fs := flag.NewFlagSet("intake draft-scope", flag.ContinueOnError)
+	fs.SetOutput(cfg.Stderr)
+	bodyFile := fs.String("body-file", "", "")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	if rejectUnexpectedArgs(cfg, "workctl intake draft-scope", fs.Args()) {
+		return 2
+	}
+	if *bodyFile == "" {
+		_, _ = fmt.Fprintln(cfg.Stderr, "workctl intake draft-scope: --body-file is required")
+		return 2
+	}
+	body, err := os.ReadFile(*bodyFile)
+	if err != nil {
+		_, _ = fmt.Fprintf(cfg.Stderr, "workctl intake draft-scope: %v\n", err)
+		return 1
+	}
+	path, err := intake.DraftScope(rootFromConfig(cfg), string(body))
+	if err != nil {
+		_, _ = fmt.Fprintf(cfg.Stderr, "workctl intake draft-scope: %v\n", err)
+		return 1
+	}
+	writeLine(cfg.Stdout, "Drafted scope %s", path)
+	return 0
+}
+
+func runIntakeApproveScope(cfg Config, args []string) int {
+	if rejectUnexpectedArgs(cfg, "workctl intake approve-scope", args) {
+		return 2
+	}
+	if err := intake.ApproveScope(rootFromConfig(cfg)); err != nil {
+		_, _ = fmt.Fprintf(cfg.Stderr, "workctl intake approve-scope: %v\n", err)
+		return 1
+	}
+	writeLine(cfg.Stdout, "Approved scope")
+	return 0
+}
+
+func runQuestion(cfg Config, args []string) int {
+	if len(args) == 0 {
+		_, _ = fmt.Fprintln(cfg.Stderr, "workctl question: expected subcommand list, create, or answer")
+		return 2
+	}
+	switch args[0] {
+	case "list":
+		return runQuestionList(cfg, args[1:])
+	case "create":
+		return runQuestionCreate(cfg, args[1:])
+	case "answer":
+		return runQuestionAnswer(cfg, args[1:])
+	default:
+		_, _ = fmt.Fprintf(cfg.Stderr, "workctl question: unknown subcommand %q\n", args[0])
+		return 2
+	}
+}
+
+func runQuestionList(cfg Config, args []string) int {
+	fs := flag.NewFlagSet("question list", flag.ContinueOnError)
+	fs.SetOutput(cfg.Stderr)
+	jsonOut := fs.Bool("json", false, "")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	if rejectUnexpectedArgs(cfg, "workctl question list", fs.Args()) {
+		return 2
+	}
+
+	questions, err := question.List(rootFromConfig(cfg))
+	if err != nil {
+		_, _ = fmt.Fprintf(cfg.Stderr, "workctl question list: %v\n", err)
+		return 1
+	}
+	if *jsonOut {
+		if err := writeJSON(cfg.Stdout, questions); err != nil {
+			_, _ = fmt.Fprintf(cfg.Stderr, "workctl question list: %v\n", err)
+			return 1
+		}
+		return 0
+	}
+	for _, q := range questions {
+		writeLine(cfg.Stdout, "%s\t%s\t%s", q.ID, q.Status, q.Prompt)
+	}
+	return 0
+}
+
+func runQuestionCreate(cfg Config, args []string) int {
+	fs := flag.NewFlagSet("question create", flag.ContinueOnError)
+	fs.SetOutput(cfg.Stderr)
+	workID := fs.String("work", "", "")
+	prompt := fs.String("prompt", "", "")
+	kind := fs.String("kind", "", "")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	if rejectUnexpectedArgs(cfg, "workctl question create", fs.Args()) {
+		return 2
+	}
+	if *prompt == "" {
+		_, _ = fmt.Fprintln(cfg.Stderr, "workctl question create: --prompt is required")
+		return 2
+	}
+	if *kind == "" {
+		_, _ = fmt.Fprintln(cfg.Stderr, "workctl question create: --kind is required")
+		return 2
+	}
+	questions, err := question.List(rootFromConfig(cfg))
+	if err != nil {
+		_, _ = fmt.Fprintf(cfg.Stderr, "workctl question create: %v\n", err)
+		return 1
+	}
+	id := fmt.Sprintf("q-%d", len(questions)+1)
+	if err := question.Create(rootFromConfig(cfg), state.Question{
+		ID:     id,
+		WorkID: *workID,
+		Kind:   *kind,
+		Prompt: *prompt,
+	}); err != nil {
+		_, _ = fmt.Fprintf(cfg.Stderr, "workctl question create: %v\n", err)
+		return 1
+	}
+	writeLine(cfg.Stdout, "Created question %s", id)
+	return 0
+}
+
+func runQuestionAnswer(cfg Config, args []string) int {
+	if len(args) == 0 {
+		_, _ = fmt.Fprintln(cfg.Stderr, "workctl question answer: id is required")
+		return 2
+	}
+	id := args[0]
+	fs := flag.NewFlagSet("question answer", flag.ContinueOnError)
+	fs.SetOutput(cfg.Stderr)
+	answer := fs.String("answer", "", "")
+	if err := fs.Parse(args[1:]); err != nil {
+		return 2
+	}
+	if rejectUnexpectedArgs(cfg, "workctl question answer", fs.Args()) {
+		return 2
+	}
+	if *answer == "" {
+		_, _ = fmt.Fprintln(cfg.Stderr, "workctl question answer: --answer is required")
+		return 2
+	}
+	if err := question.Answer(rootFromConfig(cfg), id, *answer); err != nil {
+		_, _ = fmt.Fprintf(cfg.Stderr, "workctl question answer: %v\n", err)
+		return 1
+	}
+	writeLine(cfg.Stdout, "Answered question %s", id)
+	return 0
+}
+
+func runApproval(cfg Config, args []string) int {
+	if len(args) == 0 {
+		_, _ = fmt.Fprintln(cfg.Stderr, "workctl approval: expected subcommand list or answer")
+		return 2
+	}
+	switch args[0] {
+	case "list":
+		return runApprovalList(cfg, args[1:])
+	case "answer":
+		return runApprovalAnswer(cfg, args[1:])
+	default:
+		_, _ = fmt.Fprintf(cfg.Stderr, "workctl approval: unknown subcommand %q\n", args[0])
+		return 2
+	}
+}
+
+func runApprovalList(cfg Config, args []string) int {
+	fs := flag.NewFlagSet("approval list", flag.ContinueOnError)
+	fs.SetOutput(cfg.Stderr)
+	jsonOut := fs.Bool("json", false, "")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	if rejectUnexpectedArgs(cfg, "workctl approval list", fs.Args()) {
+		return 2
+	}
+
+	approvals, err := approval.List(rootFromConfig(cfg))
+	if err != nil {
+		_, _ = fmt.Fprintf(cfg.Stderr, "workctl approval list: %v\n", err)
+		return 1
+	}
+	if *jsonOut {
+		if err := writeJSON(cfg.Stdout, approvals); err != nil {
+			_, _ = fmt.Fprintf(cfg.Stderr, "workctl approval list: %v\n", err)
+			return 1
+		}
+		return 0
+	}
+	for _, approval := range approvals {
+		writeLine(cfg.Stdout, "%s\t%s\t%s", approval.ID, approval.Status, approval.Type)
+	}
+	return 0
+}
+
+func runApprovalAnswer(cfg Config, args []string) int {
+	if len(args) != 2 {
+		if len(args) > 2 {
+			_, _ = fmt.Fprintf(cfg.Stderr, "workctl approval answer: unexpected argument %q\n", args[2])
+		} else {
+			_, _ = fmt.Fprintln(cfg.Stderr, "workctl approval answer: id and choice are required")
+		}
+		return 2
+	}
+	if err := approval.Answer(rootFromConfig(cfg), args[0], args[1]); err != nil {
+		_, _ = fmt.Fprintf(cfg.Stderr, "workctl approval answer: %v\n", err)
+		return 1
+	}
+	writeLine(cfg.Stdout, "Answered approval %s", args[0])
+	return 0
 }
 
 func runStatus(cfg Config, args []string) int {

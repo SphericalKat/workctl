@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -145,6 +146,54 @@ func TestRunDecisionRecordAndList(t *testing.T) {
 	}
 }
 
+func TestRunIntakeQuestionApprovalCommands(t *testing.T) {
+	root := testutil.TempRepo(t)
+	if err := initx.Run(root, initx.Options{}); err != nil {
+		t.Fatalf("init: %v", err)
+	}
+	bodyPath := filepath.Join(root, "scope-body.md")
+	if err := os.WriteFile(bodyPath, []byte("Initial scope"), 0644); err != nil {
+		t.Fatalf("write scope body: %v", err)
+	}
+
+	if code, stderr := runCLI(root, "intake", "start", "Build workctl"); code != 0 {
+		t.Fatalf("intake start code = %d, want 0; stderr = %q", code, stderr)
+	}
+	if code, stderr := runCLI(root, "intake", "draft-scope", "--body-file", bodyPath); code != 0 {
+		t.Fatalf("draft-scope code = %d, want 0; stderr = %q", code, stderr)
+	}
+	statusCode, statusErr, statusOut := runCLIWithOutput(root, "intake", "status", "--json")
+	if statusCode != 0 {
+		t.Fatalf("intake status code = %d, want 0; stderr = %q", statusCode, statusErr)
+	}
+	if !strings.Contains(statusOut, `"status": "questioning"`) {
+		t.Fatalf("intake status output missing questioning status: %q", statusOut)
+	}
+	if code, stderr := runCLI(root, "question", "create", "--work", "w1", "--prompt", "Which path?", "--kind", "clarification"); code != 0 {
+		t.Fatalf("question create code = %d, want 0; stderr = %q", code, stderr)
+	}
+	questionCode, questionErr, questionOut := runCLIWithOutput(root, "question", "list", "--json")
+	if questionCode != 0 {
+		t.Fatalf("question list code = %d, want 0; stderr = %q", questionCode, questionErr)
+	}
+	if !strings.Contains(questionOut, `"prompt": "Which path?"`) {
+		t.Fatalf("question list output missing prompt: %q", questionOut)
+	}
+	if code, stderr := runCLI(root, "question", "answer", "q-1", "--answer", "Use repo-local state"); code != 0 {
+		t.Fatalf("question answer code = %d, want 0; stderr = %q", code, stderr)
+	}
+	if code, stderr := runCLI(root, "approval", "answer", "scope-approval", "approve"); code != 0 {
+		t.Fatalf("approval answer code = %d, want 0; stderr = %q", code, stderr)
+	}
+	approvalCode, approvalErr, approvalOut := runCLIWithOutput(root, "approval", "list", "--json")
+	if approvalCode != 0 {
+		t.Fatalf("approval list code = %d, want 0; stderr = %q", approvalCode, approvalErr)
+	}
+	if !strings.Contains(approvalOut, `"answer": "approve"`) {
+		t.Fatalf("approval list output missing answer: %q", approvalOut)
+	}
+}
+
 func TestRunRejectsUnexpectedPositionalArgs(t *testing.T) {
 	root := testutil.TempRepo(t)
 	if err := initx.Run(root, initx.Options{}); err != nil {
@@ -170,6 +219,18 @@ func TestRunRejectsUnexpectedPositionalArgs(t *testing.T) {
 			name: "decision list",
 			args: []string{"decision", "list", "extra"},
 		},
+		{
+			name: "intake status",
+			args: []string{"intake", "status", "extra"},
+		},
+		{
+			name: "question list",
+			args: []string{"question", "list", "extra"},
+		},
+		{
+			name: "approval list",
+			args: []string{"approval", "list", "extra"},
+		},
 	}
 
 	for _, tt := range tests {
@@ -190,4 +251,20 @@ func TestRunRejectsUnexpectedPositionalArgs(t *testing.T) {
 			}
 		})
 	}
+}
+
+func runCLI(root string, args ...string) (int, string) {
+	code, stderr, _ := runCLIWithOutput(root, args...)
+	return code, stderr
+}
+
+func runCLIWithOutput(root string, args ...string) (int, string, string) {
+	var stdout, stderr bytes.Buffer
+	code := Run(Config{
+		Args:   args,
+		Stdout: &stdout,
+		Stderr: &stderr,
+		Cwd:    root,
+	})
+	return code, stderr.String(), stdout.String()
 }
