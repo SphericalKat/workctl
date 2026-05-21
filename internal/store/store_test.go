@@ -44,3 +44,34 @@ func TestAppendEventWritesJSONL(t *testing.T) {
 		t.Fatalf("events = %#v", events)
 	}
 }
+
+func TestTryLockLifecycle(t *testing.T) {
+	root := testutil.TempRepo(t)
+	s := New(root)
+	if err := s.EnsureDirs(); err != nil {
+		t.Fatalf("EnsureDirs() error = %v", err)
+	}
+
+	lock, err := s.TryLock()
+	if err != nil {
+		t.Fatalf("first TryLock() error = %v", err)
+	}
+
+	second, err := s.TryLock()
+	if err == nil {
+		_ = second.Close()
+		t.Fatal("second TryLock() succeeded while lock was held")
+	}
+
+	if err := lock.Close(); err != nil {
+		t.Fatalf("Close() error = %v", err)
+	}
+
+	lock, err = s.TryLock()
+	if err != nil {
+		t.Fatalf("TryLock() after Close() error = %v", err)
+	}
+	if err := lock.Close(); err != nil {
+		t.Fatalf("second Close() error = %v", err)
+	}
+}
