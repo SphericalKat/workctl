@@ -3,8 +3,10 @@ package cli
 import (
 	"bytes"
 	"os"
+	"strings"
 	"testing"
 
+	"github.com/sphericalkat/workctl/internal/initx"
 	"github.com/sphericalkat/workctl/internal/store"
 	"github.com/sphericalkat/workctl/internal/testutil"
 )
@@ -59,5 +61,86 @@ func TestRunInitCreatesWorkctlTree(t *testing.T) {
 	s := store.New(root)
 	if _, err := os.Stat(s.StatePath()); err != nil {
 		t.Fatalf("expected state to exist: %v", err)
+	}
+}
+
+func TestRunStatusPrintsHumanSummary(t *testing.T) {
+	root := testutil.TempRepo(t)
+	if err := initx.Run(root, initx.Options{}); err != nil {
+		t.Fatalf("init: %v", err)
+	}
+	var stdout, stderr bytes.Buffer
+
+	code := Run(Config{
+		Args:   []string{"status"},
+		Stdout: &stdout,
+		Stderr: &stderr,
+		Cwd:    root,
+	})
+
+	if code != 0 {
+		t.Fatalf("Run() code = %d, want 0; stderr = %q", code, stderr.String())
+	}
+	out := stdout.String()
+	for _, want := range []string{"Project:", "Work items: 0", "Questions: 0", "Approvals: 0"} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("status output missing %q: %q", want, out)
+		}
+	}
+}
+
+func TestRunEventListPrintsEvents(t *testing.T) {
+	root := testutil.TempRepo(t)
+	if err := initx.Run(root, initx.Options{}); err != nil {
+		t.Fatalf("init: %v", err)
+	}
+	var stdout, stderr bytes.Buffer
+
+	code := Run(Config{
+		Args:   []string{"event", "list"},
+		Stdout: &stdout,
+		Stderr: &stderr,
+		Cwd:    root,
+	})
+
+	if code != 0 {
+		t.Fatalf("Run() code = %d, want 0; stderr = %q", code, stderr.String())
+	}
+	if !strings.Contains(stdout.String(), "repo.initialized") {
+		t.Fatalf("event list output missing init event: %q", stdout.String())
+	}
+}
+
+func TestRunDecisionRecordAndList(t *testing.T) {
+	root := testutil.TempRepo(t)
+	if err := initx.Run(root, initx.Options{}); err != nil {
+		t.Fatalf("init: %v", err)
+	}
+	var recordOut, recordErr bytes.Buffer
+
+	recordCode := Run(Config{
+		Args:   []string{"decision", "record", "--id", "d1", "--summary", "Use repo-local state"},
+		Stdout: &recordOut,
+		Stderr: &recordErr,
+		Cwd:    root,
+	})
+
+	if recordCode != 0 {
+		t.Fatalf("record code = %d, want 0; stderr = %q", recordCode, recordErr.String())
+	}
+
+	var listOut, listErr bytes.Buffer
+	listCode := Run(Config{
+		Args:   []string{"decision", "list"},
+		Stdout: &listOut,
+		Stderr: &listErr,
+		Cwd:    root,
+	})
+
+	if listCode != 0 {
+		t.Fatalf("list code = %d, want 0; stderr = %q", listCode, listErr.String())
+	}
+	if !strings.Contains(listOut.String(), "Use repo-local state") {
+		t.Fatalf("decision list output missing decision: %q", listOut.String())
 	}
 }
