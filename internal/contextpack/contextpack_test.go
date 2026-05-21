@@ -102,6 +102,18 @@ func TestBuildCoordinatorPromptIncludesHumanQuestionRule(t *testing.T) {
 	}
 }
 
+func TestBuildWorkerRequiresWork(t *testing.T) {
+	root := testutil.TempRepo(t)
+	if err := initx.Run(root, initx.Options{}); err != nil {
+		t.Fatalf("init: %v", err)
+	}
+
+	_, err := Build(root, state.RoleWorker, "")
+	if err == nil {
+		t.Fatal("Build() error = nil, want error")
+	}
+}
+
 func TestBuildRejectsUnknownRole(t *testing.T) {
 	root := testutil.TempRepo(t)
 	if err := initx.Run(root, initx.Options{}); err != nil {

@@ -421,6 +421,22 @@ func TestRunAgentPromptPrintsJSONPack(t *testing.T) {
 	}
 }
 
+func TestRunAgentPromptWorkerRequiresWork(t *testing.T) {
+	root := testutil.TempRepo(t)
+	if err := initx.Run(root, initx.Options{}); err != nil {
+		t.Fatalf("init: %v", err)
+	}
+
+	code, stderr, stdout := runCLIWithOutput(root, "agent", "prompt", "--role", "worker")
+
+	if code == 0 {
+		t.Fatalf("agent prompt code = %d, want nonzero; stdout = %q", code, stdout)
+	}
+	if stderr == "" {
+		t.Fatal("expected error output on stderr")
+	}
+}
+
 func TestRunAgentRejectsUnknownSubcommand(t *testing.T) {
 	root := testutil.TempRepo(t)
 	if err := initx.Run(root, initx.Options{}); err != nil {

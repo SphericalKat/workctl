@@ -23,6 +23,9 @@ func Build(root string, role state.Role, workID string) (Pack, error) {
 	if err != nil {
 		return Pack{}, err
 	}
+	if role == state.RoleWorker && workID == "" {
+		return Pack{}, fmt.Errorf("worker prompts require work")
+	}
 
 	s := store.New(root)
 	st, err := s.LoadState()
