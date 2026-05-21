@@ -7,6 +7,7 @@ import (
 	"os"
 
 	"github.com/sphericalkat/workctl/internal/approval"
+	"github.com/sphericalkat/workctl/internal/contract"
 	"github.com/sphericalkat/workctl/internal/decision"
 	"github.com/sphericalkat/workctl/internal/initx"
 	"github.com/sphericalkat/workctl/internal/intake"
@@ -63,10 +64,121 @@ func Run(cfg Config) int {
 		return runDecision(cfg, cfg.Args[1:])
 	case "work":
 		return runWork(cfg, cfg.Args[1:])
+	case "contract":
+		return runContract(cfg, cfg.Args[1:])
 	default:
 		_, _ = fmt.Fprintf(cfg.Stderr, "workctl: unknown command %q\n", cfg.Args[0])
 		return 2
 	}
+}
+
+func runContract(cfg Config, args []string) int {
+	if len(args) == 0 {
+		_, _ = fmt.Fprintln(cfg.Stderr, "workctl contract: expected subcommand list, impact, or changed")
+		return 2
+	}
+	switch args[0] {
+	case "list":
+		return runContractList(cfg, args[1:])
+	case "impact":
+		return runContractImpact(cfg, args[1:])
+	case "changed":
+		return runContractChanged(cfg, args[1:])
+	default:
+		_, _ = fmt.Fprintf(cfg.Stderr, "workctl contract: unknown subcommand %q\n", args[0])
+		return 2
+	}
+}
+
+func runContractList(cfg Config, args []string) int {
+	fs := flag.NewFlagSet("contract list", flag.ContinueOnError)
+	fs.SetOutput(cfg.Stderr)
+	jsonOut := fs.Bool("json", false, "")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	if rejectUnexpectedArgs(cfg, "workctl contract list", fs.Args()) {
+		return 2
+	}
+
+	contracts, err := contract.List(rootFromConfig(cfg))
+	if err != nil {
+		_, _ = fmt.Fprintf(cfg.Stderr, "workctl contract list: %v\n", err)
+		return 1
+	}
+	if *jsonOut {
+		if err := writeJSON(cfg.Stdout, contracts); err != nil {
+			_, _ = fmt.Fprintf(cfg.Stderr, "workctl contract list: %v\n", err)
+			return 1
+		}
+		return 0
+	}
+	for _, c := range contracts {
+		writeLine(cfg.Stdout, "%s\t%s\t%s", c.ID, c.Provider, c.Summary)
+	}
+	return 0
+}
+
+func runContractImpact(cfg Config, args []string) int {
+	if len(args) == 0 {
+		_, _ = fmt.Fprintln(cfg.Stderr, "workctl contract impact: contract id is required")
+		return 2
+	}
+	contractID := args[0]
+	fs := flag.NewFlagSet("contract impact", flag.ContinueOnError)
+	fs.SetOutput(cfg.Stderr)
+	jsonOut := fs.Bool("json", false, "")
+	if err := fs.Parse(args[1:]); err != nil {
+		return 2
+	}
+	if rejectUnexpectedArgs(cfg, "workctl contract impact", fs.Args()) {
+		return 2
+	}
+
+	items, err := contract.Impact(rootFromConfig(cfg), contractID)
+	if err != nil {
+		_, _ = fmt.Fprintf(cfg.Stderr, "workctl contract impact: %v\n", err)
+		return 1
+	}
+	if *jsonOut {
+		if err := writeJSON(cfg.Stdout, items); err != nil {
+			_, _ = fmt.Fprintf(cfg.Stderr, "workctl contract impact: %v\n", err)
+			return 1
+		}
+		return 0
+	}
+	for _, item := range items {
+		writeLine(cfg.Stdout, "%s\t%s\t%s", item.ID, item.Status, item.Title)
+	}
+	return 0
+}
+
+func runContractChanged(cfg Config, args []string) int {
+	if len(args) == 0 {
+		_, _ = fmt.Fprintln(cfg.Stderr, "workctl contract changed: contract id is required")
+		return 2
+	}
+	contractID := args[0]
+	fs := flag.NewFlagSet("contract changed", flag.ContinueOnError)
+	fs.SetOutput(cfg.Stderr)
+	summary := fs.String("summary", "", "")
+	if err := fs.Parse(args[1:]); err != nil {
+		return 2
+	}
+	if rejectUnexpectedArgs(cfg, "workctl contract changed", fs.Args()) {
+		return 2
+	}
+	if *summary == "" {
+		_, _ = fmt.Fprintln(cfg.Stderr, "workctl contract changed: --summary is required")
+		return 2
+	}
+
+	if err := contract.MarkChanged(rootFromConfig(cfg), contractID, *summary); err != nil {
+		_, _ = fmt.Fprintf(cfg.Stderr, "workctl contract changed: %v\n", err)
+		return 1
+	}
+	writeLine(cfg.Stdout, "Marked contract %s changed", contractID)
+	return 0
 }
 
 func runWork(cfg Config, args []string) int {

@@ -311,6 +311,68 @@ func TestRunWorkRejectsUnknownSubcommand(t *testing.T) {
 	}
 }
 
+func TestRunContractCommands(t *testing.T) {
+	root := testutil.TempRepo(t)
+	if err := initx.Run(root, initx.Options{}); err != nil {
+		t.Fatalf("init: %v", err)
+	}
+	s := store.New(root)
+	st, err := s.LoadState()
+	if err != nil {
+		t.Fatalf("LoadState() error = %v", err)
+	}
+	st.Contracts = []state.Contract{
+		{ID: "api:v1", Provider: "W001", Consumers: []string{"W002"}, Summary: "Public API v1"},
+	}
+	st.Work = []state.WorkItem{
+		{ID: "W002", Kind: state.WorkIntegration, Role: state.RoleWorker, Status: state.WorkReady, Title: "Consumer", Consumes: []string{"api:v1"}},
+	}
+	if err := s.SaveState(st); err != nil {
+		t.Fatalf("SaveState() error = %v", err)
+	}
+
+	listCode, listErr, listOut := runCLIWithOutput(root, "contract", "list", "--json")
+	if listCode != 0 {
+		t.Fatalf("contract list code = %d, want 0; stderr = %q", listCode, listErr)
+	}
+	if !strings.Contains(listOut, `"id": "api:v1"`) {
+		t.Fatalf("contract list output missing api:v1: %q", listOut)
+	}
+	impactCode, impactErr, impactOut := runCLIWithOutput(root, "contract", "impact", "api:v1", "--json")
+	if impactCode != 0 {
+		t.Fatalf("contract impact code = %d, want 0; stderr = %q", impactCode, impactErr)
+	}
+	if !strings.Contains(impactOut, `"id": "W002"`) {
+		t.Fatalf("contract impact output missing W002: %q", impactOut)
+	}
+	if code, stderr := runCLI(root, "contract", "changed", "api:v1", "--summary", "Changed response shape"); code != 0 {
+		t.Fatalf("contract changed code = %d, want 0; stderr = %q", code, stderr)
+	}
+	events, err := s.LoadEvents()
+	if err != nil {
+		t.Fatalf("LoadEvents() error = %v", err)
+	}
+	if !cliHasEvent(events, "contract.changed") || !cliHasEvent(events, "contract.impacted") {
+		t.Fatalf("expected contract events, got %+v", events)
+	}
+}
+
+func TestRunContractRejectsUnknownSubcommand(t *testing.T) {
+	root := testutil.TempRepo(t)
+	if err := initx.Run(root, initx.Options{}); err != nil {
+		t.Fatalf("init: %v", err)
+	}
+
+	code, stderr := runCLI(root, "contract", "nope")
+
+	if code != 2 {
+		t.Fatalf("Run() code = %d, want 2; stderr = %q", code, stderr)
+	}
+	if !strings.Contains(stderr, "unknown subcommand") {
+		t.Fatalf("stderr missing unknown subcommand error: %q", stderr)
+	}
+}
+
 func TestRunRejectsUnexpectedPositionalArgs(t *testing.T) {
 	root := testutil.TempRepo(t)
 	if err := initx.Run(root, initx.Options{}); err != nil {
@@ -372,6 +434,18 @@ func TestRunRejectsUnexpectedPositionalArgs(t *testing.T) {
 			name: "work complete",
 			args: []string{"work", "complete", "W001", "extra"},
 		},
+		{
+			name: "contract list",
+			args: []string{"contract", "list", "--json", "extra"},
+		},
+		{
+			name: "contract impact",
+			args: []string{"contract", "impact", "api:v1", "--json", "extra"},
+		},
+		{
+			name: "contract changed",
+			args: []string{"contract", "changed", "api:v1", "--summary", "Changed", "extra"},
+		},
 	}
 
 	for _, tt := range tests {
@@ -392,6 +466,15 @@ func TestRunRejectsUnexpectedPositionalArgs(t *testing.T) {
 			}
 		})
 	}
+}
+
+func cliHasEvent(events []state.Event, eventType string) bool {
+	for _, evt := range events {
+		if evt.Type == eventType {
+			return true
+		}
+	}
+	return false
 }
 
 func runCLI(root string, args ...string) (int, string) {
