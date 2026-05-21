@@ -127,6 +127,83 @@ func TestSubmitMovesWorkToNeedsReview(t *testing.T) {
 	}
 }
 
+func TestSubmitOnlyAcceptsActiveWork(t *testing.T) {
+	allowed := []state.WorkStatus{
+		state.WorkClaimed,
+		state.WorkImplementing,
+		state.WorkVerifying,
+	}
+	for _, status := range allowed {
+		t.Run(string(status), func(t *testing.T) {
+			root := initializedRepo(t)
+			writeState(t, root, func(st *state.State) {
+				st.Work = []state.WorkItem{
+					{ID: "W001", Kind: state.WorkImplementation, Role: state.RoleWorker, Status: status, Title: "Active worker"},
+				}
+			})
+
+			err := Submit(root, "W001", state.Evidence{
+				Type:    "note",
+				Summary: "Implemented work package",
+			})
+
+			if err != nil {
+				t.Fatalf("Submit() error = %v", err)
+			}
+			st, err := store.New(root).LoadState()
+			if err != nil {
+				t.Fatalf("LoadState() error = %v", err)
+			}
+			item := findWork(t, st, "W001")
+			if item.Status != state.WorkNeedsReview {
+				t.Fatalf("status = %q, want %q", item.Status, state.WorkNeedsReview)
+			}
+			if len(item.Evidence) != 1 {
+				t.Fatalf("Evidence length = %d, want 1", len(item.Evidence))
+			}
+		})
+	}
+
+	rejected := []state.WorkStatus{
+		state.WorkPending,
+		state.WorkReady,
+		state.WorkNeedsReview,
+		state.WorkDone,
+		state.WorkFailed,
+		state.WorkAbandoned,
+	}
+	for _, status := range rejected {
+		t.Run(string(status), func(t *testing.T) {
+			root := initializedRepo(t)
+			writeState(t, root, func(st *state.State) {
+				st.Work = []state.WorkItem{
+					{ID: "W001", Kind: state.WorkImplementation, Role: state.RoleWorker, Status: status, Title: "Inactive worker"},
+				}
+			})
+
+			err := Submit(root, "W001", state.Evidence{
+				Type:    "note",
+				Summary: "Implemented work package",
+			})
+
+			if err == nil {
+				t.Fatal("Submit() error = nil, want status error")
+			}
+			st, err := store.New(root).LoadState()
+			if err != nil {
+				t.Fatalf("LoadState() error = %v", err)
+			}
+			item := findWork(t, st, "W001")
+			if item.Status != status {
+				t.Fatalf("status = %q, want unchanged %q", item.Status, status)
+			}
+			if len(item.Evidence) != 0 {
+				t.Fatalf("Evidence length = %d, want 0", len(item.Evidence))
+			}
+		})
+	}
+}
+
 func TestCompleteRequiresPassingGates(t *testing.T) {
 	root := initializedRepo(t)
 	writeState(t, root, func(st *state.State) {
@@ -148,8 +225,8 @@ func TestCompleteRequiresPassingGates(t *testing.T) {
 	if err := Complete(root, "W001"); err != nil {
 		t.Fatalf("Complete() with passing gate error = %v", err)
 	}
-	if err := Complete(root, "W002"); err != nil {
-		t.Fatalf("Complete() with approval waiver error = %v", err)
+	if err := Complete(root, "W002"); err == nil {
+		t.Fatal("Complete() with approval waiver error = nil, want missing passing gate error")
 	}
 	st, err := store.New(root).LoadState()
 	if err != nil {
@@ -158,8 +235,8 @@ func TestCompleteRequiresPassingGates(t *testing.T) {
 	if findWork(t, st, "W001").Status != state.WorkDone {
 		t.Fatalf("W001 status = %q, want done", findWork(t, st, "W001").Status)
 	}
-	if findWork(t, st, "W002").Status != state.WorkDone {
-		t.Fatalf("W002 status = %q, want done", findWork(t, st, "W002").Status)
+	if findWork(t, st, "W002").Status != state.WorkNeedsReview {
+		t.Fatalf("W002 status = %q, want needs_review", findWork(t, st, "W002").Status)
 	}
 	events, err := store.New(root).LoadEvents()
 	if err != nil {
@@ -167,6 +244,26 @@ func TestCompleteRequiresPassingGates(t *testing.T) {
 	}
 	if !hasEvent(events, "work.completed", "W001") {
 		t.Fatal("expected work.completed event for W001")
+	}
+}
+
+func TestCompleteAllowsWorkWithNoRequiredGates(t *testing.T) {
+	root := initializedRepo(t)
+	writeState(t, root, func(st *state.State) {
+		st.Work = []state.WorkItem{
+			{ID: "W001", Kind: state.WorkImplementation, Role: state.RoleWorker, Status: state.WorkNeedsReview, Title: "No gates"},
+		}
+	})
+
+	if err := Complete(root, "W001"); err != nil {
+		t.Fatalf("Complete() error = %v", err)
+	}
+	st, err := store.New(root).LoadState()
+	if err != nil {
+		t.Fatalf("LoadState() error = %v", err)
+	}
+	if findWork(t, st, "W001").Status != state.WorkDone {
+		t.Fatalf("W001 status = %q, want done", findWork(t, st, "W001").Status)
 	}
 }
 

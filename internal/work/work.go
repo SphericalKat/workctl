@@ -87,6 +87,9 @@ func Submit(root string, id string, evidence state.Evidence) error {
 		if i < 0 {
 			return fmt.Errorf("work item %q not found", id)
 		}
+		if !canSubmit(st.Work[i].Status) {
+			return fmt.Errorf("work item %q is %q, not active", id, st.Work[i].Status)
+		}
 		evidence.CreatedAt = now
 		st.Work[i].Evidence = append(st.Work[i].Evidence, evidence)
 		st.Work[i].Status = state.WorkNeedsReview
@@ -107,11 +110,9 @@ func Complete(root string, id string) error {
 		if st.Work[i].Status != state.WorkNeedsReview {
 			return fmt.Errorf("work item %q is %q, not needs_review", id, st.Work[i].Status)
 		}
-		if !hasApprovalWaiver(st.Work[i]) {
-			for _, gate := range st.Work[i].Gates {
-				if !hasPassingGate(st.Gates, id, gate) {
-					return fmt.Errorf("work item %q requires passing gate %q", id, gate)
-				}
+		for _, gate := range st.Work[i].Gates {
+			if !hasPassingGate(st.Gates, id, gate) {
+				return fmt.Errorf("work item %q requires passing gate %q", id, gate)
 			}
 		}
 		st.Work[i].Status = state.WorkDone
@@ -203,13 +204,13 @@ func findWorkIndex(st state.State, id string) int {
 	return -1
 }
 
-func hasApprovalWaiver(item state.WorkItem) bool {
-	for _, evidence := range item.Evidence {
-		if evidence.Type == "approval-waiver" {
-			return true
-		}
+func canSubmit(status state.WorkStatus) bool {
+	switch status {
+	case state.WorkClaimed, state.WorkImplementing, state.WorkVerifying:
+		return true
+	default:
+		return false
 	}
-	return false
 }
 
 func hasPassingGate(gates []state.GateRun, workID string, gate string) bool {
