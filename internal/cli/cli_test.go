@@ -373,6 +373,70 @@ func TestRunContractRejectsUnknownSubcommand(t *testing.T) {
 	}
 }
 
+func TestRunAgentPromptPrintsHumanPrompt(t *testing.T) {
+	root := testutil.TempRepo(t)
+	if err := initx.Run(root, initx.Options{}); err != nil {
+		t.Fatalf("init: %v", err)
+	}
+
+	code, stderr, stdout := runCLIWithOutput(root, "agent", "prompt", "--role", "coordinator")
+
+	if code != 0 {
+		t.Fatalf("agent prompt code = %d, want 0; stderr = %q", code, stderr)
+	}
+	if !strings.Contains(stdout, "only role") || !strings.Contains(stdout, "talks to humans") {
+		t.Fatalf("agent prompt output missing coordinator rule: %q", stdout)
+	}
+}
+
+func TestRunAgentPromptPrintsJSONPack(t *testing.T) {
+	root := testutil.TempRepo(t)
+	if err := initx.Run(root, initx.Options{}); err != nil {
+		t.Fatalf("init: %v", err)
+	}
+	s := store.New(root)
+	st, err := s.LoadState()
+	if err != nil {
+		t.Fatalf("LoadState() error = %v", err)
+	}
+	st.Work = []state.WorkItem{
+		{ID: "W001", Kind: state.WorkImplementation, Role: state.RoleWorker, Status: state.WorkReady, Title: "Implement", Consumes: []string{"api:v1"}},
+	}
+	st.Contracts = []state.Contract{
+		{ID: "api:v1", Provider: "W000", Consumers: []string{"W001"}, Summary: "Input API"},
+	}
+	if err := s.SaveState(st); err != nil {
+		t.Fatalf("SaveState() error = %v", err)
+	}
+
+	code, stderr, stdout := runCLIWithOutput(root, "agent", "prompt", "--role", "worker", "--work", "W001", "--json")
+
+	if code != 0 {
+		t.Fatalf("agent prompt code = %d, want 0; stderr = %q", code, stderr)
+	}
+	for _, want := range []string{`"role": "worker"`, `"id": "W001"`, `"contracts":`} {
+		if !strings.Contains(stdout, want) {
+			t.Fatalf("agent prompt json missing %q: %q", want, stdout)
+		}
+	}
+}
+
+func TestRunAgentRejectsUnknownSubcommand(t *testing.T) {
+	root := testutil.TempRepo(t)
+	if err := initx.Run(root, initx.Options{}); err != nil {
+		t.Fatalf("init: %v", err)
+	}
+
+	code, stderr := runCLI(root, "agent", "nope")
+
+	if code != 2 {
+		t.Fatalf("Run() code = %d, want 2; stderr = %q", code, stderr)
+	}
+	if !strings.Contains(stderr, "unknown subcommand") {
+		t.Fatalf("stderr missing unknown subcommand error: %q", stderr)
+	}
+}
+
 func TestRunRejectsUnexpectedPositionalArgs(t *testing.T) {
 	root := testutil.TempRepo(t)
 	if err := initx.Run(root, initx.Options{}); err != nil {
@@ -445,6 +509,10 @@ func TestRunRejectsUnexpectedPositionalArgs(t *testing.T) {
 		{
 			name: "contract changed",
 			args: []string{"contract", "changed", "api:v1", "--summary", "Changed", "extra"},
+		},
+		{
+			name: "agent prompt",
+			args: []string{"agent", "prompt", "--role", "coordinator", "extra"},
 		},
 	}
 

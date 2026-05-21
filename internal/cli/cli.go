@@ -7,6 +7,7 @@ import (
 	"os"
 
 	"github.com/sphericalkat/workctl/internal/approval"
+	"github.com/sphericalkat/workctl/internal/contextpack"
 	"github.com/sphericalkat/workctl/internal/contract"
 	"github.com/sphericalkat/workctl/internal/decision"
 	"github.com/sphericalkat/workctl/internal/initx"
@@ -56,6 +57,8 @@ func Run(cfg Config) int {
 		return runEvent(cfg, cfg.Args[1:])
 	case "intake":
 		return runIntake(cfg, cfg.Args[1:])
+	case "agent":
+		return runAgent(cfg, cfg.Args[1:])
 	case "question":
 		return runQuestion(cfg, cfg.Args[1:])
 	case "approval":
@@ -70,6 +73,53 @@ func Run(cfg Config) int {
 		_, _ = fmt.Fprintf(cfg.Stderr, "workctl: unknown command %q\n", cfg.Args[0])
 		return 2
 	}
+}
+
+func runAgent(cfg Config, args []string) int {
+	if len(args) == 0 {
+		_, _ = fmt.Fprintln(cfg.Stderr, "workctl agent: expected subcommand prompt")
+		return 2
+	}
+	switch args[0] {
+	case "prompt":
+		return runAgentPrompt(cfg, args[1:])
+	default:
+		_, _ = fmt.Fprintf(cfg.Stderr, "workctl agent: unknown subcommand %q\n", args[0])
+		return 2
+	}
+}
+
+func runAgentPrompt(cfg Config, args []string) int {
+	fs := flag.NewFlagSet("agent prompt", flag.ContinueOnError)
+	fs.SetOutput(cfg.Stderr)
+	role := fs.String("role", "", "")
+	workID := fs.String("work", "", "")
+	jsonOut := fs.Bool("json", false, "")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	if rejectUnexpectedArgs(cfg, "workctl agent prompt", fs.Args()) {
+		return 2
+	}
+	if *role == "" {
+		_, _ = fmt.Fprintln(cfg.Stderr, "workctl agent prompt: --role is required")
+		return 2
+	}
+
+	pack, err := contextpack.Build(rootFromConfig(cfg), state.Role(*role), *workID)
+	if err != nil {
+		_, _ = fmt.Fprintf(cfg.Stderr, "workctl agent prompt: %v\n", err)
+		return 1
+	}
+	if *jsonOut {
+		if err := writeJSON(cfg.Stdout, pack); err != nil {
+			_, _ = fmt.Fprintf(cfg.Stderr, "workctl agent prompt: %v\n", err)
+			return 1
+		}
+		return 0
+	}
+	writeLine(cfg.Stdout, "%s", pack.Prompt)
+	return 0
 }
 
 func runContract(cfg Config, args []string) int {
