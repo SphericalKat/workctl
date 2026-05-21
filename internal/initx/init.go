@@ -1,6 +1,7 @@
 package initx
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -21,30 +22,41 @@ func Run(root string, opts Options) error {
 		return err
 	}
 
-	now := time.Now().UTC().Format(time.RFC3339)
-	config := fmt.Sprintf("track_workctl_dir: %t\n", opts.TrackWorkctlDir)
-	if err := os.WriteFile(s.ConfigPath(), []byte(config), 0644); err != nil {
-		return fmt.Errorf("writing config: %w", err)
+	lock, err := s.TryLock()
+	if err != nil {
+		return err
 	}
+	defer lock.Close()
 
-	st := state.State{
-		SchemaVersion: "1.0.0",
-		Project:       filepath.Base(root),
-		InitializedAt: now,
-		Config: state.StateConfig{
-			TrackWorkctlDir: opts.TrackWorkctlDir,
-		},
-	}
-	if err := s.AppendEvent(state.Event{
-		ID:        "evt-init",
-		Type:      "repo.initialized",
-		Actor:     "workctl",
-		CreatedAt: now,
-	}); err != nil {
-		return err
-	}
-	if err := s.SaveState(st); err != nil {
-		return err
+	if _, err := s.LoadState(); err != nil {
+		if !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+		now := time.Now().UTC().Format(time.RFC3339)
+		config := fmt.Sprintf("track_workctl_dir: %t\n", opts.TrackWorkctlDir)
+		if err := os.WriteFile(s.ConfigPath(), []byte(config), 0644); err != nil {
+			return fmt.Errorf("writing config: %w", err)
+		}
+
+		st := state.State{
+			SchemaVersion: "1.0.0",
+			Project:       filepath.Base(root),
+			InitializedAt: now,
+			Config: state.StateConfig{
+				TrackWorkctlDir: opts.TrackWorkctlDir,
+			},
+		}
+		if err := s.SaveState(st); err != nil {
+			return err
+		}
+		if err := s.AppendEvent(state.Event{
+			ID:        "evt-init",
+			Type:      "repo.initialized",
+			Actor:     "workctl",
+			CreatedAt: now,
+		}); err != nil {
+			return err
+		}
 	}
 
 	if err := os.WriteFile(filepath.Join(s.WorkctlDir(), "protocol", "agent-protocol.md"), []byte(protocol.AgentProtocol), 0644); err != nil {
