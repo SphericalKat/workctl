@@ -20,15 +20,17 @@ State-changing commands append the corresponding event before saving the updated
 - workctl event add records agent-visible narrative or audit events.
 - workctl event list reads the append-only event history.
 - workctl work context <id> --json returns the work item, required context files, allowed write set, gates, contracts, and dependency state.
-- workctl work claim <id> assigns work to an agent when dependencies and approvals allow it.
-- workctl gate run <id> executes required verification commands and records gate output.
-- workctl work submit <id> records evidence and moves work into review when workctl validates the submission.
-- workctl validate checks state and graph invariants, including dependencies, blockers, referenced context and target paths, contract references, integration coverage, required scope and plan approvals, duplicate identifiers, invalid statuses, and dependency cycles.
+- workctl work claim <id> assigns work to an agent when dependencies and blockers allow it.
+- workctl gate run <id> executes required verification commands for executable work and records gate output.
+- workctl work submit <id> records evidence and moves active work into review when dependencies and blockers allow it.
+- workctl validate checks state and graph invariants, including dependencies, blockers, referenced paths, contract references, integration coverage, required scope and plan approvals, duplicate identifiers, invalid answered choices, invalid statuses, latest required gates, and dependency cycles.
 - workctl reconcile repairs or reports drift without bypassing approval or gate requirements.
 
 ## Gates and validation
 
-Required gates must pass before work completion.
+Use semantic lifecycle commands for lifecycle edges: work claim enters claimed, work submit enters needs_review, and work complete enters done. Generic work update --status cannot claim, submit, complete, or reopen terminal work.
+
+Required gates must pass before work completion. If a required gate has multiple runs, the latest matching run is authoritative.
 
 Stale claims are handled by reconcile, not validate.
 

@@ -75,6 +75,12 @@ func TestUpdateWorkItemReplacesPlannerFields(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("Create() error = %v", err)
 	}
+	writeState(t, root, func(st *state.State) {
+		st.Work = append(st.Work,
+			state.WorkItem{ID: "W000", Kind: state.WorkImplementation, Role: state.RoleWorker, Status: state.WorkDone, Title: "Done dependency"},
+			state.WorkItem{ID: "W099", Kind: state.WorkImplementation, Role: state.RoleWorker, Status: state.WorkDone, Title: "Done dependency"},
+		)
+	})
 
 	err := Update(root, "W001", UpdateInput{
 		Status:          stringPtr(string(state.WorkReady)),
@@ -167,6 +173,80 @@ func TestUpdateRejectsTerminalReopen(t *testing.T) {
 				t.Fatalf("status = %q, want unchanged %q", item.Status, from)
 			}
 		})
+	}
+}
+
+func TestUpdateRejectsSemanticExecutableTransitions(t *testing.T) {
+	for _, status := range []state.WorkStatus{state.WorkClaimed, state.WorkNeedsReview, state.WorkDone} {
+		t.Run(string(status), func(t *testing.T) {
+			root := initializedRepo(t)
+			writeState(t, root, func(st *state.State) {
+				st.Work = []state.WorkItem{
+					{ID: "W001", Kind: state.WorkImplementation, Role: state.RoleWorker, Status: state.WorkReady, Title: "Ready work"},
+				}
+			})
+
+			err := Update(root, "W001", UpdateInput{Status: stringPtr(string(status))})
+
+			if err == nil {
+				t.Fatal("Update() error = nil, want semantic transition error")
+			}
+			st, err := store.New(root).LoadState()
+			if err != nil {
+				t.Fatalf("LoadState() error = %v", err)
+			}
+			if item := findWork(t, st, "W001"); item.Status != state.WorkReady {
+				t.Fatalf("status = %q, want unchanged ready", item.Status)
+			}
+		})
+	}
+}
+
+func TestUpdateRejectsExecutableStatusWithIncompleteDependencies(t *testing.T) {
+	root := initializedRepo(t)
+	writeState(t, root, func(st *state.State) {
+		st.Work = []state.WorkItem{
+			{ID: "W000", Kind: state.WorkImplementation, Role: state.RoleWorker, Status: state.WorkReady, Title: "Dependency"},
+			{ID: "W001", Kind: state.WorkImplementation, Role: state.RoleWorker, Status: state.WorkPending, Title: "Dependent", DependsOn: []string{"W000"}},
+		}
+	})
+
+	err := Update(root, "W001", UpdateInput{Status: stringPtr(string(state.WorkReady))})
+
+	if err == nil {
+		t.Fatal("Update() error = nil, want incomplete dependency error")
+	}
+	st, err := store.New(root).LoadState()
+	if err != nil {
+		t.Fatalf("LoadState() error = %v", err)
+	}
+	if item := findWork(t, st, "W001"); item.Status != state.WorkPending {
+		t.Fatalf("status = %q, want unchanged pending", item.Status)
+	}
+}
+
+func TestUpdateRejectsExecutableStatusWithUnresolvedBlockers(t *testing.T) {
+	root := initializedRepo(t)
+	writeState(t, root, func(st *state.State) {
+		st.Questions = []state.Question{
+			{ID: "q-1", WorkID: "W001", Status: "pending"},
+		}
+		st.Work = []state.WorkItem{
+			{ID: "W001", Kind: state.WorkImplementation, Role: state.RoleWorker, Status: state.WorkBlockedOnQuestion, Title: "Blocked", BlockedBy: []string{"question:q-1"}},
+		}
+	})
+
+	err := Update(root, "W001", UpdateInput{Status: stringPtr(string(state.WorkImplementing))})
+
+	if err == nil {
+		t.Fatal("Update() error = nil, want unresolved blocker error")
+	}
+	st, err := store.New(root).LoadState()
+	if err != nil {
+		t.Fatalf("LoadState() error = %v", err)
+	}
+	if item := findWork(t, st, "W001"); item.Status != state.WorkBlockedOnQuestion {
+		t.Fatalf("status = %q, want unchanged blocked_on_question", item.Status)
 	}
 }
 
@@ -393,6 +473,56 @@ func TestSubmitMovesWorkToNeedsReview(t *testing.T) {
 	}
 }
 
+func TestSubmitRejectsActiveWorkWithIncompleteDependencies(t *testing.T) {
+	root := initializedRepo(t)
+	writeState(t, root, func(st *state.State) {
+		st.Work = []state.WorkItem{
+			{ID: "W000", Kind: state.WorkImplementation, Role: state.RoleWorker, Status: state.WorkReady, Title: "Dependency"},
+			{ID: "W001", Kind: state.WorkImplementation, Role: state.RoleWorker, Status: state.WorkClaimed, Title: "Dependent", DependsOn: []string{"W000"}},
+		}
+	})
+
+	err := Submit(root, "W001", state.Evidence{Type: "note", Summary: "Bypassed dependency"})
+
+	if err == nil {
+		t.Fatal("Submit() error = nil, want incomplete dependency error")
+	}
+	st, err := store.New(root).LoadState()
+	if err != nil {
+		t.Fatalf("LoadState() error = %v", err)
+	}
+	item := findWork(t, st, "W001")
+	if item.Status != state.WorkClaimed || len(item.Evidence) != 0 {
+		t.Fatalf("dependent work changed unexpectedly: %+v", item)
+	}
+}
+
+func TestSubmitRejectsActiveWorkWithUnresolvedBlockers(t *testing.T) {
+	root := initializedRepo(t)
+	writeState(t, root, func(st *state.State) {
+		st.Questions = []state.Question{
+			{ID: "q-1", WorkID: "W001", Status: "pending"},
+		}
+		st.Work = []state.WorkItem{
+			{ID: "W001", Kind: state.WorkImplementation, Role: state.RoleWorker, Status: state.WorkImplementing, Title: "Blocked", BlockedBy: []string{"question:q-1"}},
+		}
+	})
+
+	err := Submit(root, "W001", state.Evidence{Type: "note", Summary: "Bypassed blocker"})
+
+	if err == nil {
+		t.Fatal("Submit() error = nil, want unresolved blocker error")
+	}
+	st, err := store.New(root).LoadState()
+	if err != nil {
+		t.Fatalf("LoadState() error = %v", err)
+	}
+	item := findWork(t, st, "W001")
+	if item.Status != state.WorkImplementing || len(item.Evidence) != 0 {
+		t.Fatalf("blocked work changed unexpectedly: %+v", item)
+	}
+}
+
 func TestSubmitOnlyAcceptsActiveWork(t *testing.T) {
 	allowed := []state.WorkStatus{
 		state.WorkClaimed,
@@ -530,6 +660,77 @@ func TestCompleteRequiresEvidence(t *testing.T) {
 	}
 	if findWork(t, st, "W001").Status != state.WorkNeedsReview {
 		t.Fatalf("W001 status = %q, want needs_review", findWork(t, st, "W001").Status)
+	}
+}
+
+func TestCompleteRejectsIncompleteDependenciesAndUnresolvedBlockers(t *testing.T) {
+	root := initializedRepo(t)
+	writeState(t, root, func(st *state.State) {
+		st.Questions = []state.Question{
+			{ID: "q-1", WorkID: "W002", Status: "pending"},
+		}
+		st.Work = []state.WorkItem{
+			{ID: "W000", Kind: state.WorkImplementation, Role: state.RoleWorker, Status: state.WorkReady, Title: "Dependency"},
+			{ID: "W001", Kind: state.WorkImplementation, Role: state.RoleWorker, Status: state.WorkNeedsReview, Title: "Dependent", DependsOn: []string{"W000"}, Evidence: []state.Evidence{{Type: "note", Summary: "Evidence"}}},
+			{ID: "W002", Kind: state.WorkImplementation, Role: state.RoleWorker, Status: state.WorkNeedsReview, Title: "Blocked", BlockedBy: []string{"question:q-1"}, Evidence: []state.Evidence{{Type: "note", Summary: "Evidence"}}},
+		}
+	})
+
+	if err := Complete(root, "W001"); err == nil {
+		t.Fatal("Complete() dependency error = nil, want error")
+	}
+	if err := Complete(root, "W002"); err == nil {
+		t.Fatal("Complete() blocker error = nil, want error")
+	}
+}
+
+func TestCompleteRequiresLatestRequiredGatePassing(t *testing.T) {
+	root := initializedRepo(t)
+	writeState(t, root, func(st *state.State) {
+		st.Work = []state.WorkItem{
+			{ID: "W001", Kind: state.WorkImplementation, Role: state.RoleWorker, Status: state.WorkNeedsReview, Title: "Needs latest gate", Gates: []string{"go test ./..."}, Evidence: []state.Evidence{{Type: "test", Summary: "Ran tests"}}},
+		}
+		st.Gates = []state.GateRun{
+			{ID: "gate-1", WorkID: "W001", Command: "go test ./...", Status: "passed", ExitCode: 0, FinishedAt: "2026-05-22T01:00:00Z"},
+			{ID: "gate-2", WorkID: "W001", Command: "go test ./...", Status: "failed", ExitCode: 1, FinishedAt: "2026-05-22T02:00:00Z"},
+		}
+	})
+
+	err := Complete(root, "W001")
+
+	if err == nil {
+		t.Fatal("Complete() error = nil, want latest failed gate error")
+	}
+}
+
+func TestCreateAndUpdateRejectUnsafePathFields(t *testing.T) {
+	root := initializedRepo(t)
+
+	if err := Create(root, state.WorkItem{
+		ID:           "W001",
+		Kind:         state.WorkImplementation,
+		Role:         state.RoleWorker,
+		Status:       state.WorkPending,
+		Title:        "Unsafe context",
+		ContextFiles: []string{"../context.md"},
+	}); err == nil {
+		t.Fatal("Create() context path error = nil, want unsafe path error")
+	}
+
+	if err := Create(root, state.WorkItem{
+		ID:     "W002",
+		Kind:   state.WorkImplementation,
+		Role:   state.RoleWorker,
+		Status: state.WorkPending,
+		Title:  "Safe work",
+	}); err != nil {
+		t.Fatalf("Create() safe error = %v", err)
+	}
+	if err := Update(root, "W002", UpdateInput{AllowedWriteSet: listPtr([]string{"/tmp/outside.go"})}); err == nil {
+		t.Fatal("Update() allowed-write path error = nil, want unsafe path error")
+	}
+	if err := Submit(root, "W002", state.Evidence{Type: "test", Path: "../evidence.log"}); err == nil {
+		t.Fatal("Submit() evidence path error = nil, want unsafe path error")
 	}
 }
 

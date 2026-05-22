@@ -2,9 +2,9 @@ package work
 
 import (
 	"fmt"
-	"strings"
 	"time"
 
+	"github.com/sphericalkat/workctl/internal/lifecycle"
 	"github.com/sphericalkat/workctl/internal/state"
 	"github.com/sphericalkat/workctl/internal/store"
 )
@@ -16,6 +16,20 @@ func Create(root string, item state.WorkItem) error {
 	return mutate(root, item.ID, "work.created", func(st *state.State, now string) error {
 		if findWorkIndex(*st, item.ID) >= 0 {
 			return fmt.Errorf("work item %q already exists", item.ID)
+		}
+		nextState := *st
+		nextState.Work = append([]state.WorkItem(nil), st.Work...)
+		nextState.Work = append(nextState.Work, item)
+		if lifecycle.BlockedStatus(item.Status) && len(item.BlockedBy) == 0 {
+			return fmt.Errorf("work item %q cannot be %q without explicit blockers", item.ID, item.Status)
+		}
+		if lifecycle.ExecutableStatus(item.Status) {
+			if !lifecycle.DependenciesDone(item, nextState) {
+				return fmt.Errorf("work item %q has incomplete dependencies", item.ID)
+			}
+			if lifecycle.HasUnresolvedBlockers(item, nextState) {
+				return fmt.Errorf("work item %q has unresolved blockers", item.ID)
+			}
 		}
 		item.CreatedAt = now
 		item.UpdatedAt = now
@@ -50,67 +64,72 @@ func Update(root string, id string, in UpdateInput) error {
 		if i < 0 {
 			return fmt.Errorf("work item %q not found", id)
 		}
+		originalStatus := st.Work[i].Status
+		candidate := st.Work[i]
 		if in.Status != nil {
 			status := state.WorkStatus(*in.Status)
-			if !validStatus(status) {
-				return fmt.Errorf("invalid work status %q", status)
-			}
-			if status == state.WorkDone {
-				return fmt.Errorf("work status %q must use work complete after evidence and required gates pass", status)
-			}
-			if status != st.Work[i].Status && !state.CanTransition(st.Work[i].Status, status) {
-				return fmt.Errorf("illegal work status transition %q -> %q", st.Work[i].Status, status)
-			}
-			st.Work[i].Status = status
+			candidate.Status = status
 		}
 		if in.Title != nil {
-			st.Work[i].Title = *in.Title
+			candidate.Title = *in.Title
 		}
 		if in.Kind != nil {
 			kind := state.WorkKind(*in.Kind)
 			if !validKind(kind) {
 				return fmt.Errorf("invalid work kind %q", kind)
 			}
-			st.Work[i].Kind = kind
+			candidate.Kind = kind
 		}
 		if in.Role != nil {
 			role := state.Role(*in.Role)
 			if !validRole(role) {
 				return fmt.Errorf("invalid work role %q", role)
 			}
-			st.Work[i].Role = role
+			candidate.Role = role
 		}
 		if in.DependsOn != nil {
-			st.Work[i].DependsOn = *in.DependsOn
+			candidate.DependsOn = *in.DependsOn
 		}
 		if in.BlockedBy != nil {
-			st.Work[i].BlockedBy = *in.BlockedBy
+			candidate.BlockedBy = *in.BlockedBy
 		}
 		if in.ContextFiles != nil {
-			st.Work[i].ContextFiles = *in.ContextFiles
+			candidate.ContextFiles = *in.ContextFiles
 		}
 		if in.TargetFiles != nil {
-			st.Work[i].TargetFiles = *in.TargetFiles
+			candidate.TargetFiles = *in.TargetFiles
 		}
 		if in.TestFiles != nil {
-			st.Work[i].TestFiles = *in.TestFiles
+			candidate.TestFiles = *in.TestFiles
 		}
 		if in.AllowedWriteSet != nil {
-			st.Work[i].AllowedWriteSet = *in.AllowedWriteSet
+			candidate.AllowedWriteSet = *in.AllowedWriteSet
 		}
 		if in.Gates != nil {
-			st.Work[i].Gates = *in.Gates
+			candidate.Gates = *in.Gates
 		}
 		if in.Consumes != nil {
-			st.Work[i].Consumes = *in.Consumes
+			candidate.Consumes = *in.Consumes
 		}
 		if in.Publishes != nil {
-			st.Work[i].Publishes = *in.Publishes
+			candidate.Publishes = *in.Publishes
 		}
 		if in.ClaimTTLSeconds != nil {
-			st.Work[i].ClaimTTLSeconds = *in.ClaimTTLSeconds
+			candidate.ClaimTTLSeconds = *in.ClaimTTLSeconds
 		}
-		st.Work[i].UpdatedAt = now
+		if err := validateWorkPaths(candidate); err != nil {
+			return err
+		}
+		nextState := *st
+		nextState.Work = append([]state.WorkItem(nil), st.Work...)
+		nextState.Work[i] = candidate
+		if in.Status != nil {
+			if err := lifecycle.GenericStatusTransitionAllowed(originalStatus, candidate.Status, candidate, nextState); err != nil {
+				return err
+			}
+		}
+		candidate.UpdatedAt = now
+		st.Work[i] = candidate
 		return nil
 	})
 }
@@ -121,9 +140,8 @@ func Next(root string, role state.Role) ([]state.WorkItem, error) {
 		return nil, err
 	}
 	var items []state.WorkItem
-	done := doneWork(st.Work)
 	for _, item := range st.Work {
-		if item.Role == role && item.Status == state.WorkReady && dependenciesDone(item.DependsOn, done) && !hasUnresolvedBlockers(item, st) {
+		if item.Role == role && lifecycle.Listable(item, st) {
 			items = append(items, item)
 		}
 	}
@@ -145,10 +163,10 @@ func Claim(root string, id string, agent string) error {
 		if st.Work[i].Status != state.WorkReady {
 			return fmt.Errorf("work item %q is %q, not ready", id, st.Work[i].Status)
 		}
-		if !dependenciesDone(st.Work[i].DependsOn, doneWork(st.Work)) {
+		if !lifecycle.DependenciesDone(st.Work[i], *st) {
 			return fmt.Errorf("work item %q has incomplete dependencies", id)
 		}
-		if hasUnresolvedBlockers(st.Work[i], *st) {
+		if lifecycle.HasUnresolvedBlockers(st.Work[i], *st) {
 			return fmt.Errorf("work item %q has unresolved blockers", id)
 		}
 		st.Work[i].Status = state.WorkClaimed
@@ -181,6 +199,9 @@ func Submit(root string, id string, evidence state.Evidence) error {
 	if evidence.Summary == "" && evidence.Path == "" {
 		return fmt.Errorf("evidence summary or path is required")
 	}
+	if !lifecycle.RepoLocalPath(evidence.Path) {
+		return fmt.Errorf("evidence path %q is not repo-local", evidence.Path)
+	}
 	return mutate(root, id, "work.submitted", func(st *state.State, now string) error {
 		i := findWorkIndex(*st, id)
 		if i < 0 {
@@ -188,6 +209,12 @@ func Submit(root string, id string, evidence state.Evidence) error {
 		}
 		if !canSubmit(st.Work[i].Status) {
 			return fmt.Errorf("work item %q is %q, not active", id, st.Work[i].Status)
+		}
+		if !lifecycle.Submittable(st.Work[i], *st) {
+			if !lifecycle.DependenciesDone(st.Work[i], *st) {
+				return fmt.Errorf("work item %q has incomplete dependencies", id)
+			}
+			return fmt.Errorf("work item %q has unresolved blockers", id)
 		}
 		evidence.CreatedAt = now
 		st.Work[i].Evidence = append(st.Work[i].Evidence, evidence)
@@ -206,16 +233,8 @@ func Complete(root string, id string) error {
 		if i < 0 {
 			return fmt.Errorf("work item %q not found", id)
 		}
-		if st.Work[i].Status != state.WorkNeedsReview {
-			return fmt.Errorf("work item %q is %q, not needs_review", id, st.Work[i].Status)
-		}
-		if len(st.Work[i].Evidence) == 0 {
-			return fmt.Errorf("work item %q requires evidence before completion", id)
-		}
-		for _, gate := range st.Work[i].Gates {
-			if !hasPassingGate(st.Gates, id, gate) {
-				return fmt.Errorf("work item %q requires passing gate %q", id, gate)
-			}
+		if err := lifecycle.CompletionAllowed(st.Work[i], *st); err != nil {
+			return err
 		}
 		st.Work[i].Status = state.WorkDone
 		st.Work[i].UpdatedAt = now
@@ -264,11 +283,35 @@ func validateWorkItem(item state.WorkItem) error {
 	if !validRole(item.Role) {
 		return fmt.Errorf("invalid work role %q", item.Role)
 	}
-	if !validStatus(item.Status) {
+	if !lifecycle.ValidStatus(item.Status) {
 		return fmt.Errorf("invalid work status %q", item.Status)
 	}
-	if isTerminalStatus(item.Status) {
+	if lifecycle.TerminalStatus(item.Status) {
 		return fmt.Errorf("work status %q cannot be used at creation", item.Status)
+	}
+	if err := validateWorkPaths(item); err != nil {
+		return err
+	}
+	return nil
+}
+
+func validateWorkPaths(item state.WorkItem) error {
+	if err := lifecycle.ValidateRepoLocalPaths("context", item.ContextFiles); err != nil {
+		return err
+	}
+	if err := lifecycle.ValidateRepoLocalPaths("target", item.TargetFiles); err != nil {
+		return err
+	}
+	if err := lifecycle.ValidateRepoLocalPaths("test", item.TestFiles); err != nil {
+		return err
+	}
+	if err := lifecycle.ValidateRepoLocalPaths("allowed-write", item.AllowedWriteSet); err != nil {
+		return err
+	}
+	for _, evidence := range item.Evidence {
+		if !lifecycle.RepoLocalPath(evidence.Path) {
+			return fmt.Errorf("evidence path %q is not repo-local", evidence.Path)
+		}
 	}
 	return nil
 }
@@ -291,15 +334,6 @@ func validRole(role state.Role) bool {
 	}
 }
 
-func validStatus(status state.WorkStatus) bool {
-	switch status {
-	case state.WorkPending, state.WorkReady, state.WorkClaimed, state.WorkPlanning, state.WorkBlockedOnQuestion, state.WorkBlockedOnApproval, state.WorkImplementing, state.WorkVerifying, state.WorkNeedsReview, state.WorkDone, state.WorkFailed, state.WorkAbandoned:
-		return true
-	default:
-		return false
-	}
-}
-
 func findWorkIndex(st state.State, id string) int {
 	for i := range st.Work {
 		if st.Work[i].ID == id {
@@ -309,95 +343,6 @@ func findWorkIndex(st state.State, id string) int {
 	return -1
 }
 
-func doneWork(items []state.WorkItem) map[string]bool {
-	done := make(map[string]bool, len(items))
-	for _, item := range items {
-		if item.Status == state.WorkDone {
-			done[item.ID] = true
-		}
-	}
-	return done
-}
-
-func dependenciesDone(dependsOn []string, done map[string]bool) bool {
-	for _, id := range dependsOn {
-		if !done[id] {
-			return false
-		}
-	}
-	return true
-}
-
-func hasUnresolvedBlockers(item state.WorkItem, st state.State) bool {
-	for _, blocker := range item.BlockedBy {
-		if !blockerResolved(blocker, st) {
-			return true
-		}
-	}
-	return false
-}
-
-func blockerResolved(blocker string, st state.State) bool {
-	if strings.HasPrefix(blocker, "question:") {
-		return questionAnswered(st.Questions, strings.TrimPrefix(blocker, "question:"))
-	}
-	if strings.HasPrefix(blocker, "approval:") {
-		return approvalAnswered(st.Approvals, strings.TrimPrefix(blocker, "approval:"))
-	}
-	if questionExists(st.Questions, blocker) {
-		return questionAnswered(st.Questions, blocker)
-	}
-	if approvalExists(st.Approvals, blocker) {
-		return approvalAnswered(st.Approvals, blocker)
-	}
-	for _, item := range st.Work {
-		if item.ID == blocker {
-			return item.Status == state.WorkDone
-		}
-	}
-	return false
-}
-
-func questionExists(questions []state.Question, id string) bool {
-	for _, question := range questions {
-		if question.ID == id {
-			return true
-		}
-	}
-	return false
-}
-
-func questionAnswered(questions []state.Question, id string) bool {
-	for _, question := range questions {
-		if question.ID == id {
-			return question.Status == "answered"
-		}
-	}
-	return false
-}
-
-func approvalExists(approvals []state.Approval, id string) bool {
-	for _, approval := range approvals {
-		if approval.ID == id {
-			return true
-		}
-	}
-	return false
-}
-
-func approvalAnswered(approvals []state.Approval, id string) bool {
-	for _, approval := range approvals {
-		if approval.ID == id {
-			return approval.Status != "pending"
-		}
-	}
-	return false
-}
-
-func isTerminalStatus(status state.WorkStatus) bool {
-	return status == state.WorkDone || status == state.WorkFailed || status == state.WorkAbandoned
-}
-
 func canSubmit(status state.WorkStatus) bool {
 	switch status {
 	case state.WorkClaimed, state.WorkImplementing, state.WorkVerifying:
@@ -405,16 +350,4 @@ func canSubmit(status state.WorkStatus) bool {
 	default:
 		return false
 	}
-}
-
-func hasPassingGate(gates []state.GateRun, workID string, gate string) bool {
-	for _, run := range gates {
-		if run.WorkID != workID || run.Status != "passed" || run.ExitCode != 0 {
-			continue
-		}
-		if run.Command == gate || run.ID == gate {
-			return true
-		}
-	}
-	return false
 }

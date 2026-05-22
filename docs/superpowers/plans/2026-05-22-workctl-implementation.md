@@ -18,6 +18,8 @@
 
 **Final state-safety note, 2026-05-22:** Gate commands validate the target work item before execution, release the state lock while the external command runs, then reacquire the lock and merge the gate result into the latest state. `work next`, `work claim`, validation, and reconcile now treat ready or otherwise executable work with unresolved question or approval blockers as unavailable until those blockers resolve.
 
+**Central lifecycle hardening note, 2026-05-22:** Work lifecycle predicates now live in a shared internal layer used by work, question, gate, reconcile, and validate paths. Generic `work update --status` cannot replace `work claim`, `work submit`, or `work complete`, cannot reopen terminal work, and cannot move work into executable states unless dependencies are done and explicit blockers are resolved. Completion also requires evidence and the latest required gate run to pass. Gate execution rejects pending, blocked, terminal, dependency-blocked, and blocker-blocked work before running commands. Approval answers are immutable, command path fields reject unsafe paths at write time, and validation catches duplicate question IDs plus invalid answered question or approval choices.
+
 **Tech Stack:** Go 1.24+, standard library only for product code, JSON state, JSONL event log, YAML-like config emitted as plain text but parsed through a minimal internal parser.
 
 ---

@@ -114,6 +114,30 @@ func TestReconcileDemotesReadyWorkWithUnresolvedBlockers(t *testing.T) {
 	}
 }
 
+func TestReconcileDoesNotPromoteBlockedWorkWithEmptyBlockers(t *testing.T) {
+	root := initializedRepo(t)
+	writeState(t, root, func(st *state.State) {
+		st.Approvals = []state.Approval{
+			{ID: "unrelated", Type: "plan_approval", Status: "pending"},
+		}
+		st.Work = []state.WorkItem{
+			{ID: "W001", Kind: state.WorkImplementation, Role: state.RoleWorker, Status: state.WorkBlockedOnApproval, Title: "Blocked without explicit blocker"},
+		}
+	})
+
+	summary, err := Run(root)
+
+	if err != nil {
+		t.Fatalf("Run() error = %v", err)
+	}
+	if summary.Ready != 0 {
+		t.Fatalf("summary.Ready = %d, want 0", summary.Ready)
+	}
+	if item := loadWork(t, root, "W001"); item.Status == state.WorkReady {
+		t.Fatalf("status = %q, want not ready", item.Status)
+	}
+}
+
 func TestReconcileUnblocksAnsweredQuestionsWhenDepsDone(t *testing.T) {
 	root := initializedRepo(t)
 	writeState(t, root, func(st *state.State) {

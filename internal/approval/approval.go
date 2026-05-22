@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/sphericalkat/workctl/internal/lifecycle"
 	"github.com/sphericalkat/workctl/internal/state"
 	"github.com/sphericalkat/workctl/internal/store"
 )
@@ -29,6 +30,9 @@ func Create(root string, approval state.Approval) (state.Approval, error) {
 	}
 	if len(approval.Options) == 0 {
 		approval.Options = []string{"approve", "reject"}
+	}
+	if !lifecycle.RepoLocalPath(approval.Artifact) {
+		return state.Approval{}, fmt.Errorf("approval artifact path %q is not repo-local", approval.Artifact)
 	}
 	approval.Status = "pending"
 	st.Approvals = append(st.Approvals, approval)
@@ -85,6 +89,9 @@ func Answer(root string, id string, choice string) error {
 	for i := range st.Approvals {
 		if st.Approvals[i].ID != id {
 			continue
+		}
+		if st.Approvals[i].Status == "answered" {
+			return fmt.Errorf("approval %q already answered", id)
 		}
 		if !contains(st.Approvals[i].Options, choice) {
 			return fmt.Errorf("choice %q is not a valid option", choice)

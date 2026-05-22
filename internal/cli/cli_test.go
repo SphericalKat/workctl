@@ -488,7 +488,7 @@ func TestRunWorkCreateAndUpdatePlannerGraphFields(t *testing.T) {
 		"--kind", "implementation",
 		"--role", "worker",
 		"--title", "Implement API",
-		"--status", "ready",
+		"--status", "pending",
 		"--depends-on", "W000,W099",
 		"--blocked-by", "approval:a1",
 		"--context-file", "README.md",
@@ -593,7 +593,7 @@ func TestRunGateRunCommand(t *testing.T) {
 	if err := initx.Run(root, initx.Options{}); err != nil {
 		t.Fatalf("init: %v", err)
 	}
-	if code, stderr := runCLI(root, "work", "create", "--id", "W001", "--kind", "implementation", "--role", "worker", "--title", "Run gate"); code != 0 {
+	if code, stderr := runCLI(root, "work", "create", "--id", "W001", "--kind", "implementation", "--role", "worker", "--title", "Run gate", "--status", "ready"); code != 0 {
 		t.Fatalf("work create code = %d, want 0; stderr = %q", code, stderr)
 	}
 

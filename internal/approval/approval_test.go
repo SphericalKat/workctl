@@ -123,6 +123,62 @@ func TestApprovalAnswerRejectsChoicesOutsideOptions(t *testing.T) {
 	}
 }
 
+func TestApprovalAnswerRejectsAlreadyAnsweredApproval(t *testing.T) {
+	root := testutil.TempRepo(t)
+	if err := initx.Run(root, initx.Options{}); err != nil {
+		t.Fatalf("init: %v", err)
+	}
+	if _, err := Create(root, state.Approval{
+		ID:      "a1",
+		Type:    "plan_approval",
+		Title:   "Approve plan",
+		Options: []string{"approve", "reject"},
+	}); err != nil {
+		t.Fatalf("Create() error = %v", err)
+	}
+	if err := Answer(root, "a1", "approve"); err != nil {
+		t.Fatalf("Answer() first error = %v", err)
+	}
+
+	err := Answer(root, "a1", "reject")
+
+	if err == nil {
+		t.Fatal("Answer() second error = nil, want already answered error")
+	}
+	st, err := store.New(root).LoadState()
+	if err != nil {
+		t.Fatalf("LoadState() error = %v", err)
+	}
+	if st.Approvals[0].Answer != "approve" {
+		t.Fatalf("Approval.Answer = %q, want original approve", st.Approvals[0].Answer)
+	}
+}
+
+func TestApprovalCreateRejectsUnsafeArtifactPath(t *testing.T) {
+	root := testutil.TempRepo(t)
+	if err := initx.Run(root, initx.Options{}); err != nil {
+		t.Fatalf("init: %v", err)
+	}
+
+	_, err := Create(root, state.Approval{
+		ID:       "a1",
+		Type:     "plan_approval",
+		Title:    "Approve plan",
+		Artifact: "../plan.md",
+	})
+
+	if err == nil {
+		t.Fatal("Create() error = nil, want unsafe artifact path error")
+	}
+	st, err := store.New(root).LoadState()
+	if err != nil {
+		t.Fatalf("LoadState() error = %v", err)
+	}
+	if len(st.Approvals) != 0 {
+		t.Fatalf("Approvals length = %d, want 0", len(st.Approvals))
+	}
+}
+
 func TestApprovalAnswerApprovesScopeIntake(t *testing.T) {
 	root := testutil.TempRepo(t)
 	if err := initx.Run(root, initx.Options{}); err != nil {

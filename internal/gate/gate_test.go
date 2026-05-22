@@ -196,6 +196,55 @@ func TestRunGateRejectsUnknownWorkIDBeforeRunningCommand(t *testing.T) {
 	}
 }
 
+func TestRunGateRejectsTerminalWorkBeforeRunningCommand(t *testing.T) {
+	for _, status := range []state.WorkStatus{state.WorkDone, state.WorkFailed, state.WorkAbandoned} {
+		t.Run(string(status), func(t *testing.T) {
+			root := initializedRepo(t)
+			touched := filepath.Join(root, "should-not-exist")
+			writeGateState(t, root, func(st *state.State) {
+				st.Work = append(st.Work, state.WorkItem{ID: "W001", Kind: state.WorkImplementation, Role: state.RoleWorker, Status: status, Title: "Terminal work"})
+			})
+
+			_, err := Run(root, "W001", Command{Name: "sh", Args: []string{"-c", "touch " + strconv.Quote(touched)}})
+
+			if err == nil {
+				t.Fatal("Run() error = nil, want terminal work error")
+			}
+			if _, statErr := os.Stat(touched); !os.IsNotExist(statErr) {
+				t.Fatalf("command appears to have run, stat error = %v", statErr)
+			}
+			st, loadErr := store.New(root).LoadState()
+			if loadErr != nil {
+				t.Fatalf("LoadState() error = %v", loadErr)
+			}
+			if len(st.Gates) != 0 {
+				t.Fatalf("Gates length = %d, want 0", len(st.Gates))
+			}
+		})
+	}
+}
+
+func TestRunGateRejectsNonExecutableWorkBeforeRunningCommand(t *testing.T) {
+	for _, status := range []state.WorkStatus{state.WorkPending, state.WorkBlockedOnQuestion, state.WorkBlockedOnApproval} {
+		t.Run(string(status), func(t *testing.T) {
+			root := initializedRepo(t)
+			touched := filepath.Join(root, "should-not-exist")
+			writeGateState(t, root, func(st *state.State) {
+				st.Work = append(st.Work, state.WorkItem{ID: "W001", Kind: state.WorkImplementation, Role: state.RoleWorker, Status: status, Title: "Inactive work"})
+			})
+
+			_, err := Run(root, "W001", Command{Name: "sh", Args: []string{"-c", "touch " + strconv.Quote(touched)}})
+
+			if err == nil {
+				t.Fatal("Run() error = nil, want non-executable work error")
+			}
+			if _, statErr := os.Stat(touched); !os.IsNotExist(statErr) {
+				t.Fatalf("command appears to have run, stat error = %v", statErr)
+			}
+		})
+	}
+}
+
 func TestRunGateMergesResultIntoLatestState(t *testing.T) {
 	root := initializedRepo(t)
 	addWork(t, root, "W001")

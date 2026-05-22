@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/sphericalkat/workctl/internal/lifecycle"
 	"github.com/sphericalkat/workctl/internal/state"
 	"github.com/sphericalkat/workctl/internal/store"
 )
@@ -29,7 +30,7 @@ func Create(root string, q state.Question) error {
 		if workIndex < 0 {
 			return fmt.Errorf("work item %q not found", q.WorkID)
 		}
-		if isTerminalWork(st.Work[workIndex].Status) {
+		if lifecycle.TerminalStatus(st.Work[workIndex].Status) {
 			return fmt.Errorf("work item %q is %q and cannot be blocked by a question", q.WorkID, st.Work[workIndex].Status)
 		}
 	}
@@ -68,10 +69,6 @@ func findWorkIndex(items []state.WorkItem, id string) int {
 		}
 	}
 	return -1
-}
-
-func isTerminalWork(status state.WorkStatus) bool {
-	return status == state.WorkDone || status == state.WorkFailed || status == state.WorkAbandoned
 }
 
 func List(root string) ([]state.Question, error) {

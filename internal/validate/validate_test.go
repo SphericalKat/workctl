@@ -110,6 +110,35 @@ func TestValidateFailsExecutableWorkWithUnresolvedBlockers(t *testing.T) {
 	}
 }
 
+func TestValidateFailsDoneWorkWithIncompleteDependenciesOrUnresolvedBlockers(t *testing.T) {
+	root := initializedRepo(t)
+	writeState(t, root, func(st *state.State) {
+		st.Questions = []state.Question{
+			{ID: "q-1", WorkID: "W002", Status: "pending"},
+		}
+		st.Work = []state.WorkItem{
+			{ID: "W000", Kind: state.WorkImplementation, Role: state.RoleWorker, Status: state.WorkReady, Title: "Dependency"},
+			{ID: "W001", Kind: state.WorkImplementation, Role: state.RoleWorker, Status: state.WorkDone, Title: "Dependent done", DependsOn: []string{"W000"}, Evidence: []state.Evidence{{Type: "note", Summary: "Evidence"}}},
+			{ID: "W002", Kind: state.WorkImplementation, Role: state.RoleWorker, Status: state.WorkDone, Title: "Blocked done", BlockedBy: []string{"question:q-1"}, Evidence: []state.Evidence{{Type: "note", Summary: "Evidence"}}},
+		}
+	})
+
+	result, err := Run(root)
+
+	if err != nil {
+		t.Fatalf("Run() error = %v", err)
+	}
+	if result.OK {
+		t.Fatal("Run() OK = true, want false")
+	}
+	if !hasFinding(result.Findings, "work.dependency_incomplete", "W001") {
+		t.Fatalf("Findings missing done incomplete dependency error: %+v", result.Findings)
+	}
+	if !hasFinding(result.Findings, "work.blocker_unresolved_executable", "W002") {
+		t.Fatalf("Findings missing done unresolved blocker error: %+v", result.Findings)
+	}
+}
+
 func TestValidateFailsQuestionWithUnknownWorkID(t *testing.T) {
 	root := initializedRepo(t)
 	writeState(t, root, func(st *state.State) {
@@ -589,6 +618,31 @@ func TestValidateFailsDoneWorkWithoutEvidenceOrRequiredGate(t *testing.T) {
 	}
 }
 
+func TestValidateFailsDoneWorkWhenLatestRequiredGateFailed(t *testing.T) {
+	root := initializedRepo(t)
+	writeState(t, root, func(st *state.State) {
+		st.Work = []state.WorkItem{
+			{ID: "W001", Kind: state.WorkImplementation, Role: state.RoleWorker, Status: state.WorkDone, Title: "Latest gate failed", Gates: []string{"go test ./..."}, Evidence: []state.Evidence{{Type: "test", Summary: "Ran tests"}}},
+		}
+		st.Gates = []state.GateRun{
+			{ID: "gate-1", WorkID: "W001", Command: "go test ./...", Status: "passed", ExitCode: 0, FinishedAt: "2026-05-22T01:00:00Z"},
+			{ID: "gate-2", WorkID: "W001", Command: "go test ./...", Status: "failed", ExitCode: 1, FinishedAt: "2026-05-22T02:00:00Z"},
+		}
+	})
+
+	result, err := Run(root)
+
+	if err != nil {
+		t.Fatalf("Run() error = %v", err)
+	}
+	if result.OK {
+		t.Fatal("Run() OK = true, want false")
+	}
+	if !hasFinding(result.Findings, "work.done_gate_missing", "W001") {
+		t.Fatalf("Findings missing latest failed gate error: %+v", result.Findings)
+	}
+}
+
 func TestValidateChecksTargetParentsContractsAndApprovals(t *testing.T) {
 	root := initializedRepo(t)
 	writeState(t, root, func(st *state.State) {
@@ -707,6 +761,37 @@ func TestValidateFailsDuplicateApprovalIDs(t *testing.T) {
 	}
 	if !hasFinding(result.Findings, "approval.id_duplicate", "approval-1") {
 		t.Fatalf("Findings missing duplicate approval error: %+v", result.Findings)
+	}
+}
+
+func TestValidateFailsDuplicateQuestionIDsAndInvalidAnsweredChoices(t *testing.T) {
+	root := initializedRepo(t)
+	writeState(t, root, func(st *state.State) {
+		st.Questions = []state.Question{
+			{ID: "q-1", Status: "answered", Options: []string{"yes", "no"}, Answer: "maybe"},
+			{ID: "q-1", Status: "pending"},
+		}
+		st.Approvals = []state.Approval{
+			{ID: "approval-1", Type: "plan_approval", Status: "answered", Options: []string{"approve", "reject"}, Answer: "maybe"},
+		}
+	})
+
+	result, err := Run(root)
+
+	if err != nil {
+		t.Fatalf("Run() error = %v", err)
+	}
+	if result.OK {
+		t.Fatal("Run() OK = true, want false")
+	}
+	if !hasFinding(result.Findings, "question.id_duplicate", "q-1") {
+		t.Fatalf("Findings missing duplicate question error: %+v", result.Findings)
+	}
+	if !hasFinding(result.Findings, "question.answer_invalid", "q-1") {
+		t.Fatalf("Findings missing invalid question answer error: %+v", result.Findings)
+	}
+	if !hasFinding(result.Findings, "approval.answer_invalid", "approval-1") {
+		t.Fatalf("Findings missing invalid approval answer error: %+v", result.Findings)
 	}
 }
 

@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/sphericalkat/workctl/internal/lifecycle"
 	"github.com/sphericalkat/workctl/internal/state"
 	"github.com/sphericalkat/workctl/internal/store"
 )
@@ -33,7 +34,7 @@ func Run(root string, workID string, cmd Command) (state.GateRun, error) {
 	if err := s.EnsureDirs(); err != nil {
 		return state.GateRun{}, err
 	}
-	if err := requireWorkExists(s, workID); err != nil {
+	if err := requireGateAllowed(s, workID); err != nil {
 		return state.GateRun{}, err
 	}
 
@@ -92,7 +93,7 @@ func Run(root string, workID string, cmd Command) (state.GateRun, error) {
 	return run, nil
 }
 
-func requireWorkExists(s store.Store, workID string) error {
+func requireGateAllowed(s store.Store, workID string) error {
 	lock, err := s.TryLock()
 	if err != nil {
 		return err
@@ -103,10 +104,11 @@ func requireWorkExists(s store.Store, workID string) error {
 	if err != nil {
 		return err
 	}
-	if findWorkIndex(st.Work, workID) < 0 {
+	workIndex := findWorkIndex(st.Work, workID)
+	if workIndex < 0 {
 		return fmt.Errorf("work item %q not found", workID)
 	}
-	return nil
+	return lifecycle.GateAllowed(st.Work[workIndex], st)
 }
 
 func recordGateRun(s store.Store, workID string, run state.GateRun, exitCode int, status string, finished time.Time) error {

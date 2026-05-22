@@ -7,6 +7,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/sphericalkat/workctl/internal/lifecycle"
 	"github.com/sphericalkat/workctl/internal/state"
 	"github.com/sphericalkat/workctl/internal/store"
 )
@@ -76,19 +77,19 @@ func (v *validator) validateWorkItems() map[string]bool {
 		}
 		ids[item.ID] = true
 
-		if !validStatus(item.Status) {
+		if !lifecycle.ValidStatus(item.Status) {
 			v.addWorkFinding("work.status_invalid", item.ID, fmt.Sprintf("work item %q has invalid status %q", item.ID, item.Status))
 		}
-		if isBlocked(item.Status) && len(item.BlockedBy) == 0 && !hasOpenQuestion(v.state.Questions, item.ID) && !hasPendingApproval(v.state.Approvals) {
-			v.addWorkFinding("work.blocker_missing", item.ID, fmt.Sprintf("work item %q is %q but has no blocker, open question, or pending approval", item.ID, item.Status))
+		if lifecycle.BlockedStatus(item.Status) && len(item.BlockedBy) == 0 {
+			v.addWorkFinding("work.blocker_missing", item.ID, fmt.Sprintf("work item %q is %q but has no explicit blocker", item.ID, item.Status))
 		}
 		if item.Status == state.WorkDone {
 			if len(item.Evidence) == 0 {
 				v.addWorkFinding("work.done_evidence_missing", item.ID, fmt.Sprintf("work item %q is done but has no evidence", item.ID))
 			}
 			for _, gate := range item.Gates {
-				if !hasPassingGate(v.state.Gates, item.ID, gate) {
-					v.addWorkFinding("work.done_gate_missing", item.ID, fmt.Sprintf("work item %q is done but required gate %q has no passing run", item.ID, gate))
+				if lifecycle.LatestRequiredGateStatus(v.state.Gates, item.ID, gate) != lifecycle.GatePassed {
+					v.addWorkFinding("work.done_gate_missing", item.ID, fmt.Sprintf("work item %q is done but latest required gate %q is not passing", item.ID, gate))
 				}
 			}
 		}
@@ -97,7 +98,7 @@ func (v *validator) validateWorkItems() map[string]bool {
 }
 
 func (v *validator) validateWorkReferences() {
-	done := doneWork(v.state.Work)
+	done := lifecycle.DoneWorkIDs(v.state.Work)
 	for _, item := range v.state.Work {
 		for _, dep := range item.DependsOn {
 			if !v.workIDs[dep] {
@@ -111,16 +112,26 @@ func (v *validator) validateWorkReferences() {
 		for _, blocker := range item.BlockedBy {
 			v.validateBlocker(item, blocker)
 		}
-		if statusRequiresDoneDependencies(item.Status) && v.hasUnresolvedBlocker(item, done) {
+		if statusRequiresDoneDependencies(item.Status) && lifecycle.HasUnresolvedBlockers(item, v.state) {
 			v.addWorkFinding("work.blocker_unresolved_executable", item.ID, fmt.Sprintf("work item %q is %q but has unresolved blockers", item.ID, item.Status))
 		}
 	}
 }
 
 func (v *validator) validateQuestions() {
+	ids := map[string]bool{}
 	for _, question := range v.state.Questions {
+		if question.ID != "" {
+			if ids[question.ID] {
+				v.addTargetFinding("question.id_duplicate", question.ID, fmt.Sprintf("question id %q is duplicated", question.ID))
+			}
+			ids[question.ID] = true
+		}
 		if question.WorkID != "" && !v.workIDs[question.WorkID] {
 			v.addTargetFinding("question.work_unknown", question.ID, fmt.Sprintf("question %q references unknown work item %q", question.ID, question.WorkID))
+		}
+		if question.Status == "answered" && len(question.Options) > 0 && !contains(question.Options, question.Answer) {
+			v.addTargetFinding("question.answer_invalid", question.ID, fmt.Sprintf("question %q answer %q is not one of its options", question.ID, question.Answer))
 		}
 	}
 }
@@ -175,36 +186,6 @@ func (v *validator) validateBlocker(item state.WorkItem, blocker string) {
 	}
 }
 
-func (v *validator) hasUnresolvedBlocker(item state.WorkItem, done map[string]bool) bool {
-	for _, blocker := range item.BlockedBy {
-		if v.blockerUnresolved(blocker, done) {
-			return true
-		}
-	}
-	return false
-}
-
-func (v *validator) blockerUnresolved(blocker string, done map[string]bool) bool {
-	if strings.HasPrefix(blocker, "question:") {
-		question, ok := v.questions[strings.TrimPrefix(blocker, "question:")]
-		return ok && question.Status != "answered"
-	}
-	if strings.HasPrefix(blocker, "approval:") {
-		approval, ok := v.approvals[strings.TrimPrefix(blocker, "approval:")]
-		return ok && approval.Status == "pending"
-	}
-	if question, ok := v.questions[blocker]; ok {
-		return question.Status != "answered"
-	}
-	if approval, ok := v.approvals[blocker]; ok {
-		return approval.Status == "pending"
-	}
-	if v.workIDs[blocker] {
-		return !done[blocker]
-	}
-	return false
-}
-
 func (v *validator) validateIntakePaths() {
 	if !isRepoLocalPath(v.state.Intake.ScopePath) {
 		v.addTargetFinding("intake.scope_path_invalid", "", fmt.Sprintf("intake scope path %q is not repo-local", v.state.Intake.ScopePath))
@@ -225,6 +206,9 @@ func (v *validator) validateApprovals() {
 		}
 		if !isRepoLocalPath(approval.Artifact) {
 			v.addTargetFinding("approval.artifact_path_invalid", approval.ID, fmt.Sprintf("approval %q artifact path %q is not repo-local", approval.ID, approval.Artifact))
+		}
+		if approval.Status == "answered" && len(approval.Options) > 0 && !contains(approval.Options, approval.Answer) {
+			v.addTargetFinding("approval.answer_invalid", approval.ID, fmt.Sprintf("approval %q answer %q is not one of its options", approval.ID, approval.Answer))
 		}
 	}
 }
@@ -467,49 +451,6 @@ func hasErrors(findings []Finding) bool {
 	return false
 }
 
-func validStatus(status state.WorkStatus) bool {
-	switch status {
-	case state.WorkPending, state.WorkReady, state.WorkClaimed, state.WorkPlanning, state.WorkBlockedOnQuestion, state.WorkBlockedOnApproval, state.WorkImplementing, state.WorkVerifying, state.WorkNeedsReview, state.WorkDone, state.WorkFailed, state.WorkAbandoned:
-		return true
-	default:
-		return false
-	}
-}
-
-func isBlocked(status state.WorkStatus) bool {
-	return status == state.WorkBlockedOnQuestion || status == state.WorkBlockedOnApproval
-}
-
-func hasOpenQuestion(questions []state.Question, workID string) bool {
-	for _, question := range questions {
-		if question.WorkID == workID && question.Status != "answered" {
-			return true
-		}
-	}
-	return false
-}
-
-func hasPendingApproval(approvals []state.Approval) bool {
-	for _, approval := range approvals {
-		if approval.Status == "pending" {
-			return true
-		}
-	}
-	return false
-}
-
-func hasPassingGate(gates []state.GateRun, workID string, gate string) bool {
-	for _, run := range gates {
-		if run.WorkID != workID || run.Status != "passed" || run.ExitCode != 0 {
-			continue
-		}
-		if run.Command == gate || run.ID == gate {
-			return true
-		}
-	}
-	return false
-}
-
 func hasApprovedApprovalType(approvals []state.Approval, approvalType string) bool {
 	for _, approval := range approvals {
 		if approval.Type == approvalType && approval.Status == "answered" && approval.Answer == "approve" {
@@ -540,11 +481,7 @@ func approvalsByID(approvals []state.Approval) map[string]state.Approval {
 }
 
 func isRepoLocalPath(path string) bool {
-	if path == "" || filepath.IsAbs(path) {
-		return path == ""
-	}
-	clean := filepath.Clean(path)
-	return clean != ".." && !strings.HasPrefix(clean, ".."+string(filepath.Separator))
+	return lifecycle.RepoLocalPath(path)
 }
 
 func canonicalRepoPath(path string) string {
@@ -563,26 +500,11 @@ func isPathLike(value string) bool {
 }
 
 func activeWork(status state.WorkStatus) bool {
-	return status != state.WorkDone && status != state.WorkFailed && status != state.WorkAbandoned
+	return !lifecycle.TerminalStatus(status)
 }
 
 func statusRequiresDoneDependencies(status state.WorkStatus) bool {
-	switch status {
-	case state.WorkReady, state.WorkClaimed, state.WorkPlanning, state.WorkImplementing, state.WorkVerifying, state.WorkNeedsReview:
-		return true
-	default:
-		return false
-	}
-}
-
-func doneWork(items []state.WorkItem) map[string]bool {
-	done := make(map[string]bool, len(items))
-	for _, item := range items {
-		if item.Status == state.WorkDone {
-			done[item.ID] = true
-		}
-	}
-	return done
+	return lifecycle.ExecutableStatus(status) || status == state.WorkDone
 }
 
 func sortedWork(items []state.WorkItem) []state.WorkItem {
@@ -615,4 +537,13 @@ func sortedStrings(values []string) []string {
 	sorted := append([]string(nil), values...)
 	sort.Strings(sorted)
 	return sorted
+}
+
+func contains(values []string, needle string) bool {
+	for _, value := range values {
+		if value == needle {
+			return true
+		}
+	}
+	return false
 }

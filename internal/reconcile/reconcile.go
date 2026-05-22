@@ -2,9 +2,9 @@ package reconcile
 
 import (
 	"fmt"
-	"strings"
 	"time"
 
+	"github.com/sphericalkat/workctl/internal/lifecycle"
 	"github.com/sphericalkat/workctl/internal/state"
 	"github.com/sphericalkat/workctl/internal/store"
 )
@@ -35,31 +35,31 @@ func Run(root string) (Summary, error) {
 	now := time.Now().UTC()
 	nowText := now.Format(time.RFC3339)
 	summary := Summary{}
-	done := doneWork(st.Work)
-	questions := blockerStatuses(st.Questions)
-	approvals := approvalStatuses(st.Approvals)
 
 	for i := range st.Work {
 		item := &st.Work[i]
 		switch item.Status {
 		case state.WorkReady:
-			item.BlockedBy = unresolvedBlockers(item.Status, item.BlockedBy, questions, approvals, done)
+			item.BlockedBy = lifecycle.UnresolvedBlockers(*item, st)
 			if len(item.BlockedBy) > 0 {
-				item.Status = blockedStatus(item.BlockedBy[0], questions, approvals)
+				item.Status = lifecycle.BlockedStatusFor(item.BlockedBy[0], st)
 				item.UpdatedAt = nowText
-			} else if !dependenciesDone(item.DependsOn, done) {
+			} else if !lifecycle.DependenciesDone(*item, st) {
 				item.Status = state.WorkPending
 				item.UpdatedAt = nowText
 			}
 		case state.WorkPending, state.WorkBlockedOnQuestion, state.WorkBlockedOnApproval:
 			originalStatus := item.Status
 			originalBlockers := len(item.BlockedBy)
-			item.BlockedBy = unresolvedBlockers(item.Status, item.BlockedBy, questions, approvals, done)
-			if len(item.BlockedBy) == 0 && dependenciesDone(item.DependsOn, done) {
+			item.BlockedBy = lifecycle.UnresolvedBlockers(*item, st)
+			if lifecycle.BlockedStatus(originalStatus) && originalBlockers == 0 {
+				item.Status = state.WorkPending
+				item.UpdatedAt = nowText
+			} else if len(item.BlockedBy) == 0 && lifecycle.DependenciesDone(*item, st) {
 				item.Status = state.WorkReady
 				item.UpdatedAt = nowText
 				summary.Ready++
-			} else if isBlocked(originalStatus) && len(item.BlockedBy) == 0 {
+			} else if lifecycle.BlockedStatus(originalStatus) && len(item.BlockedBy) == 0 {
 				item.Status = state.WorkPending
 				item.UpdatedAt = nowText
 			} else if originalBlockers != len(item.BlockedBy) {
@@ -67,7 +67,7 @@ func Run(root string) (Summary, error) {
 			}
 		case state.WorkClaimed:
 			if claimExpired(*item, now) {
-				if dependenciesDone(item.DependsOn, done) {
+				if lifecycle.DependenciesDone(*item, st) && !lifecycle.HasUnresolvedBlockers(*item, st) {
 					item.Status = state.WorkReady
 				} else {
 					item.Status = state.WorkPending
@@ -109,94 +109,6 @@ func Run(root string) (Summary, error) {
 	}
 
 	return summary, nil
-}
-
-func doneWork(items []state.WorkItem) map[string]bool {
-	done := make(map[string]bool, len(items))
-	for _, item := range items {
-		if item.Status == state.WorkDone {
-			done[item.ID] = true
-		}
-	}
-	return done
-}
-
-func blockerStatuses(questions []state.Question) map[string]bool {
-	statuses := make(map[string]bool, len(questions))
-	for _, question := range questions {
-		statuses[question.ID] = question.Status == "answered"
-	}
-	return statuses
-}
-
-func approvalStatuses(approvals []state.Approval) map[string]bool {
-	statuses := make(map[string]bool, len(approvals))
-	for _, approval := range approvals {
-		statuses[approval.ID] = approval.Status == "answered"
-	}
-	return statuses
-}
-
-func unresolvedBlockers(status state.WorkStatus, blockers []string, questions map[string]bool, approvals map[string]bool, done map[string]bool) []string {
-	if len(blockers) == 0 {
-		return blockers
-	}
-	unresolved := make([]string, 0, len(blockers))
-	for _, blocker := range blockers {
-		if blockerResolved(status, blocker, questions, approvals, done) {
-			continue
-		}
-		unresolved = append(unresolved, blocker)
-	}
-	return unresolved
-}
-
-func blockerResolved(status state.WorkStatus, blocker string, questions map[string]bool, approvals map[string]bool, done map[string]bool) bool {
-	if strings.HasPrefix(blocker, "question:") {
-		return questions[strings.TrimPrefix(blocker, "question:")]
-	}
-	if strings.HasPrefix(blocker, "approval:") {
-		return approvals[strings.TrimPrefix(blocker, "approval:")]
-	}
-	if answered, ok := questions[blocker]; ok && (status == state.WorkBlockedOnQuestion || status == state.WorkPending || status == state.WorkReady) {
-		return answered
-	}
-	if answered, ok := approvals[blocker]; ok && (status == state.WorkBlockedOnApproval || status == state.WorkPending || status == state.WorkReady) {
-		return answered
-	}
-	if done[blocker] {
-		return true
-	}
-	return false
-}
-
-func blockedStatus(blocker string, questions map[string]bool, approvals map[string]bool) state.WorkStatus {
-	if strings.HasPrefix(blocker, "question:") {
-		return state.WorkBlockedOnQuestion
-	}
-	if strings.HasPrefix(blocker, "approval:") {
-		return state.WorkBlockedOnApproval
-	}
-	if _, ok := questions[blocker]; ok {
-		return state.WorkBlockedOnQuestion
-	}
-	if _, ok := approvals[blocker]; ok {
-		return state.WorkBlockedOnApproval
-	}
-	return state.WorkPending
-}
-
-func isBlocked(status state.WorkStatus) bool {
-	return status == state.WorkBlockedOnQuestion || status == state.WorkBlockedOnApproval
-}
-
-func dependenciesDone(dependsOn []string, done map[string]bool) bool {
-	for _, id := range dependsOn {
-		if !done[id] {
-			return false
-		}
-	}
-	return true
 }
 
 func claimExpired(item state.WorkItem, now time.Time) bool {
