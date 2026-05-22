@@ -1,0 +1,205 @@
+package reconcile
+
+import (
+	"testing"
+	"time"
+
+	"github.com/sphericalkat/workctl/internal/initx"
+	"github.com/sphericalkat/workctl/internal/state"
+	"github.com/sphericalkat/workctl/internal/store"
+	"github.com/sphericalkat/workctl/internal/testutil"
+)
+
+func TestReconcileMarksDependencyFreePendingWorkReady(t *testing.T) {
+	root := initializedRepo(t)
+	writeState(t, root, func(st *state.State) {
+		st.Work = []state.WorkItem{
+			{ID: "W001", Kind: state.WorkImplementation, Role: state.RoleWorker, Status: state.WorkPending, Title: "Ready work"},
+		}
+	})
+
+	summary, err := Run(root)
+
+	if err != nil {
+		t.Fatalf("Run() error = %v", err)
+	}
+	if summary.Ready != 1 {
+		t.Fatalf("summary.Ready = %d, want 1", summary.Ready)
+	}
+	item := loadWork(t, root, "W001")
+	if item.Status != state.WorkReady {
+		t.Fatalf("status = %q, want %q", item.Status, state.WorkReady)
+	}
+	if !hasEvent(t, root, "reconcile.completed") {
+		t.Fatal("expected reconcile.completed event")
+	}
+}
+
+func TestReconcileLeavesDependentWorkPendingUntilDepsDone(t *testing.T) {
+	root := initializedRepo(t)
+	writeState(t, root, func(st *state.State) {
+		st.Work = []state.WorkItem{
+			{ID: "W001", Kind: state.WorkImplementation, Role: state.RoleWorker, Status: state.WorkReady, Title: "Dependency"},
+			{ID: "W002", Kind: state.WorkImplementation, Role: state.RoleWorker, Status: state.WorkPending, Title: "Dependent", DependsOn: []string{"W001"}},
+			{ID: "W003", Kind: state.WorkImplementation, Role: state.RoleWorker, Status: state.WorkPending, Title: "Blocked", BlockedBy: []string{"question:Q001"}},
+		}
+	})
+
+	summary, err := Run(root)
+
+	if err != nil {
+		t.Fatalf("Run() error = %v", err)
+	}
+	if summary.Ready != 0 {
+		t.Fatalf("summary.Ready = %d, want 0", summary.Ready)
+	}
+	if item := loadWork(t, root, "W002"); item.Status != state.WorkPending {
+		t.Fatalf("dependent status = %q, want %q", item.Status, state.WorkPending)
+	}
+	if item := loadWork(t, root, "W003"); item.Status != state.WorkPending {
+		t.Fatalf("blocked status = %q, want %q", item.Status, state.WorkPending)
+	}
+}
+
+func TestReconcileSweepsExpiredClaims(t *testing.T) {
+	root := initializedRepo(t)
+	claimedAt := time.Now().UTC().Add(-2 * time.Hour).Format(time.RFC3339)
+	writeState(t, root, func(st *state.State) {
+		st.Work = []state.WorkItem{
+			{
+				ID:              "W001",
+				Kind:            state.WorkImplementation,
+				Role:            state.RoleWorker,
+				Status:          state.WorkClaimed,
+				Title:           "Expired claim",
+				ClaimedBy:       "worker-1",
+				ClaimedAt:       claimedAt,
+				ClaimTTLSeconds: 60,
+			},
+		}
+	})
+
+	summary, err := Run(root)
+
+	if err != nil {
+		t.Fatalf("Run() error = %v", err)
+	}
+	if len(summary.SweptClaims) != 1 || summary.SweptClaims[0] != "W001" {
+		t.Fatalf("summary.SweptClaims = %+v, want [W001]", summary.SweptClaims)
+	}
+	item := loadWork(t, root, "W001")
+	if item.Status != state.WorkReady {
+		t.Fatalf("status = %q, want %q", item.Status, state.WorkReady)
+	}
+	if item.ClaimedBy != "" || item.ClaimedAt != "" || item.ClaimTTLSeconds != 0 {
+		t.Fatalf("claim fields not cleared: %+v", item)
+	}
+}
+
+func TestReconcileMarksContractConsumersImpacted(t *testing.T) {
+	root := initializedRepo(t)
+	writeState(t, root, func(st *state.State) {
+		st.Contracts = []state.Contract{
+			{ID: "api:v1", Provider: "W001", Consumers: []string{"W002"}},
+		}
+		st.Work = []state.WorkItem{
+			{ID: "W001", Kind: state.WorkImplementation, Role: state.RoleWorker, Status: state.WorkDone, Title: "Provider", Publishes: []string{"api:v1"}},
+			{ID: "W002", Kind: state.WorkIntegration, Role: state.RoleWorker, Status: state.WorkReady, Title: "Consumer", Consumes: []string{"api:v1"}},
+			{ID: "W003", Kind: state.WorkImplementation, Role: state.RoleWorker, Status: state.WorkReady, Title: "Other"},
+		}
+	})
+	appendEvent(t, root, state.Event{
+		ID:        "evt-contract.changed-api-v1",
+		Type:      "contract.changed",
+		Actor:     "workctl",
+		CreatedAt: time.Now().UTC().Format(time.RFC3339),
+		Payload: map[string]any{
+			"contract_id": "api:v1",
+			"summary":     "Changed response shape",
+		},
+	})
+
+	summary, err := Run(root)
+
+	if err != nil {
+		t.Fatalf("Run() error = %v", err)
+	}
+	if len(summary.Impacted) != 1 || summary.Impacted[0] != "W002" {
+		t.Fatalf("summary.Impacted = %+v, want [W002]", summary.Impacted)
+	}
+	if !hasImpactedEvent(t, root, "api:v1", "W002") {
+		t.Fatal("expected contract.impacted event for W002")
+	}
+}
+
+func initializedRepo(t *testing.T) string {
+	t.Helper()
+	root := testutil.TempRepo(t)
+	if err := initx.Run(root, initx.Options{}); err != nil {
+		t.Fatalf("init: %v", err)
+	}
+	return root
+}
+
+func writeState(t *testing.T, root string, mutate func(*state.State)) {
+	t.Helper()
+	s := store.New(root)
+	st, err := s.LoadState()
+	if err != nil {
+		t.Fatalf("LoadState() error = %v", err)
+	}
+	mutate(&st)
+	if err := s.SaveState(st); err != nil {
+		t.Fatalf("SaveState() error = %v", err)
+	}
+}
+
+func loadWork(t *testing.T, root string, id string) state.WorkItem {
+	t.Helper()
+	st, err := store.New(root).LoadState()
+	if err != nil {
+		t.Fatalf("LoadState() error = %v", err)
+	}
+	for _, item := range st.Work {
+		if item.ID == id {
+			return item
+		}
+	}
+	t.Fatalf("work %q not found", id)
+	return state.WorkItem{}
+}
+
+func appendEvent(t *testing.T, root string, evt state.Event) {
+	t.Helper()
+	if err := store.New(root).AppendEvent(evt); err != nil {
+		t.Fatalf("AppendEvent() error = %v", err)
+	}
+}
+
+func hasEvent(t *testing.T, root string, eventType string) bool {
+	t.Helper()
+	events, err := store.New(root).LoadEvents()
+	if err != nil {
+		t.Fatalf("LoadEvents() error = %v", err)
+	}
+	for _, evt := range events {
+		if evt.Type == eventType {
+			return true
+		}
+	}
+	return false
+}
+
+func hasImpactedEvent(t *testing.T, root string, contractID string, workID string) bool {
+	t.Helper()
+	events, err := store.New(root).LoadEvents()
+	if err != nil {
+		t.Fatalf("LoadEvents() error = %v", err)
+	}
+	for _, evt := range events {
+		if evt.Type == "contract.impacted" && evt.WorkID == workID && evt.Payload["contract_id"] == contractID {
+			return true
+		}
+	}
+	return false
+}

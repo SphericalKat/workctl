@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/sphericalkat/workctl/internal/initx"
+	"github.com/sphericalkat/workctl/internal/reconcile"
 	"github.com/sphericalkat/workctl/internal/state"
 	"github.com/sphericalkat/workctl/internal/store"
 	"github.com/sphericalkat/workctl/internal/testutil"
@@ -28,8 +29,8 @@ func TestRunPrintsHelpForNoArgs(t *testing.T) {
 	if stdout.String() == "" {
 		t.Fatal("expected help output on stdout")
 	}
-	if strings.Contains(stdout.String(), "\n  reconcile") {
-		t.Fatalf("help output advertised reconcile: %q", stdout.String())
+	if !strings.Contains(stdout.String(), "\n  reconcile") {
+		t.Fatalf("help output missing reconcile: %q", stdout.String())
 	}
 }
 
@@ -481,6 +482,52 @@ func TestRunValidateJSONCommand(t *testing.T) {
 	}
 }
 
+func TestRunReconcileCommand(t *testing.T) {
+	root := testutil.TempRepo(t)
+	if err := initx.Run(root, initx.Options{}); err != nil {
+		t.Fatalf("init: %v", err)
+	}
+	writeCLIState(t, root, func(st *state.State) {
+		st.Work = []state.WorkItem{
+			{ID: "W001", Kind: state.WorkImplementation, Role: state.RoleWorker, Status: state.WorkPending, Title: "Ready worker"},
+		}
+	})
+
+	code, stderr, stdout := runCLIWithOutput(root, "reconcile")
+
+	if code != 0 {
+		t.Fatalf("reconcile code = %d, want 0; stderr = %q", code, stderr)
+	}
+	if !strings.Contains(stdout, "Ready: 1") {
+		t.Fatalf("reconcile output missing ready count: %q", stdout)
+	}
+}
+
+func TestRunReconcileJSONCommand(t *testing.T) {
+	root := testutil.TempRepo(t)
+	if err := initx.Run(root, initx.Options{}); err != nil {
+		t.Fatalf("init: %v", err)
+	}
+	writeCLIState(t, root, func(st *state.State) {
+		st.Work = []state.WorkItem{
+			{ID: "W001", Kind: state.WorkImplementation, Role: state.RoleWorker, Status: state.WorkPending, Title: "Ready worker"},
+		}
+	})
+
+	code, stderr, stdout := runCLIWithOutput(root, "reconcile", "--json")
+
+	if code != 0 {
+		t.Fatalf("reconcile --json code = %d, want 0; stderr = %q", code, stderr)
+	}
+	var summary reconcile.Summary
+	if err := json.Unmarshal([]byte(stdout), &summary); err != nil {
+		t.Fatalf("reconcile --json output is not JSON: %v; output = %q", err, stdout)
+	}
+	if summary.Ready != 1 {
+		t.Fatalf("summary.Ready = %d, want 1", summary.Ready)
+	}
+}
+
 func TestRunAgentPromptPrintsHumanPrompt(t *testing.T) {
 	root := testutil.TempRepo(t)
 	if err := initx.Run(root, initx.Options{}); err != nil {
@@ -641,6 +688,10 @@ func TestRunRejectsUnexpectedPositionalArgs(t *testing.T) {
 		{
 			name: "validate",
 			args: []string{"validate", "extra"},
+		},
+		{
+			name: "reconcile",
+			args: []string{"reconcile", "extra"},
 		},
 	}
 

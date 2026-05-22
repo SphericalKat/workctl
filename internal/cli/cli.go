@@ -14,6 +14,7 @@ import (
 	"github.com/sphericalkat/workctl/internal/initx"
 	"github.com/sphericalkat/workctl/internal/intake"
 	"github.com/sphericalkat/workctl/internal/question"
+	"github.com/sphericalkat/workctl/internal/reconcile"
 	"github.com/sphericalkat/workctl/internal/state"
 	"github.com/sphericalkat/workctl/internal/store"
 	"github.com/sphericalkat/workctl/internal/validate"
@@ -75,10 +76,41 @@ func Run(cfg Config) int {
 		return runGate(cfg, cfg.Args[1:])
 	case "validate":
 		return runValidate(cfg, cfg.Args[1:])
+	case "reconcile":
+		return runReconcile(cfg, cfg.Args[1:])
 	default:
 		_, _ = fmt.Fprintf(cfg.Stderr, "workctl: unknown command %q\n", cfg.Args[0])
 		return 2
 	}
+}
+
+func runReconcile(cfg Config, args []string) int {
+	fs := flag.NewFlagSet("reconcile", flag.ContinueOnError)
+	fs.SetOutput(cfg.Stderr)
+	jsonOut := fs.Bool("json", false, "")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	if rejectUnexpectedArgs(cfg, "workctl reconcile", fs.Args()) {
+		return 2
+	}
+
+	summary, err := reconcile.Run(rootFromConfig(cfg))
+	if err != nil {
+		_, _ = fmt.Fprintf(cfg.Stderr, "workctl reconcile: %v\n", err)
+		return 1
+	}
+	if *jsonOut {
+		if err := writeJSON(cfg.Stdout, summary); err != nil {
+			_, _ = fmt.Fprintf(cfg.Stderr, "workctl reconcile: %v\n", err)
+			return 1
+		}
+		return 0
+	}
+	writeLine(cfg.Stdout, "Ready: %d", summary.Ready)
+	writeLine(cfg.Stdout, "Swept claims: %d", len(summary.SweptClaims))
+	writeLine(cfg.Stdout, "Impacted: %d", len(summary.Impacted))
+	return 0
 }
 
 func runValidate(cfg Config, args []string) int {
@@ -980,4 +1012,5 @@ func printHelp(w io.Writer) {
 	writeLine(w, "  event")
 	writeLine(w, "  gate")
 	writeLine(w, "  validate")
+	writeLine(w, "  reconcile")
 }
