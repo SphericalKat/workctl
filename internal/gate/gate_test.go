@@ -3,6 +3,7 @@ package gate
 import (
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -14,6 +15,7 @@ import (
 
 func TestRunGateRecordsPassingCommand(t *testing.T) {
 	root := initializedRepo(t)
+	addWork(t, root, "W001")
 
 	run, err := Run(root, "W001", Command{Name: "go", Args: []string{"version"}})
 	if err != nil {
@@ -55,6 +57,7 @@ func TestRunGateRecordsPassingCommand(t *testing.T) {
 
 func TestRunGateRecordsFailingCommand(t *testing.T) {
 	root := initializedRepo(t)
+	addWork(t, root, "W001")
 
 	run, err := Run(root, "W001", Command{Name: "go", Args: []string{"test", "./does-not-exist"}})
 	if err != nil {
@@ -90,6 +93,7 @@ func TestRunGateRecordsFailingCommand(t *testing.T) {
 
 func TestRunGateWritesLogFile(t *testing.T) {
 	root := initializedRepo(t)
+	addWork(t, root, "W001")
 
 	run, err := Run(root, "W001", Command{Name: "go", Args: []string{"version"}})
 	if err != nil {
@@ -114,6 +118,7 @@ func TestRunGateWritesLogFile(t *testing.T) {
 
 func TestRunGateEncodesWorkIDInLogFilename(t *testing.T) {
 	root := initializedRepo(t)
+	addWork(t, root, "../W 001/slash")
 
 	run, err := Run(root, "../W 001/slash", Command{Name: "go", Args: []string{"version"}})
 	if err != nil {
@@ -142,6 +147,27 @@ func TestRunGateEncodesWorkIDInLogFilename(t *testing.T) {
 	}
 }
 
+func TestRunGateRejectsUnknownWorkIDBeforeRunningCommand(t *testing.T) {
+	root := initializedRepo(t)
+	touched := filepath.Join(root, "should-not-exist")
+
+	_, err := Run(root, "W404", Command{Name: "sh", Args: []string{"-c", "touch " + strconv.Quote(touched)}})
+
+	if err == nil {
+		t.Fatal("Run() error = nil, want unknown work error")
+	}
+	if _, statErr := os.Stat(touched); !os.IsNotExist(statErr) {
+		t.Fatalf("command appears to have run, stat error = %v", statErr)
+	}
+	st, loadErr := store.New(root).LoadState()
+	if loadErr != nil {
+		t.Fatalf("LoadState() error = %v", loadErr)
+	}
+	if len(st.Gates) != 0 {
+		t.Fatalf("Gates length = %d, want 0", len(st.Gates))
+	}
+}
+
 func TestCommandStringQuotesAmbiguousArgs(t *testing.T) {
 	cmd := Command{Name: "go", Args: []string{"test", "./..."}}
 	if got := commandString(cmd); got != "go test ./..." {
@@ -152,6 +178,19 @@ func TestCommandStringQuotesAmbiguousArgs(t *testing.T) {
 	want := `tool "two words" "" "quote\"here" plain`
 	if got := commandString(cmd); got != want {
 		t.Fatalf("commandString() = %q, want %q", got, want)
+	}
+}
+
+func addWork(t *testing.T, root string, id string) {
+	t.Helper()
+	s := store.New(root)
+	st, err := s.LoadState()
+	if err != nil {
+		t.Fatalf("LoadState() error = %v", err)
+	}
+	st.Work = append(st.Work, state.WorkItem{ID: id, Kind: state.WorkImplementation, Role: state.RoleWorker, Status: state.WorkReady, Title: "Gate work"})
+	if err := s.SaveState(st); err != nil {
+		t.Fatalf("SaveState() error = %v", err)
 	}
 }
 

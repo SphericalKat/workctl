@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 
 	"github.com/sphericalkat/workctl/internal/state"
 	"github.com/sphericalkat/workctl/internal/store"
@@ -40,18 +41,26 @@ type validator struct {
 	state       state.State
 	findings    []Finding
 	workIDs     map[string]bool
+	questions   map[string]state.Question
+	approvals   map[string]state.Approval
 	contractIDs map[string]bool
 }
 
 func (v *validator) run() {
+	v.questions = questionsByID(v.state.Questions)
+	v.approvals = approvalsByID(v.state.Approvals)
+	v.validateIntakePaths()
 	v.workIDs = v.validateWorkItems()
 	v.validateWorkReferences()
 	v.validateWorkCycles()
 	v.validateWorkFiles()
+	v.validateAllowedWriteConflicts()
 	v.contractIDs = v.validateContracts()
 	v.validateContractReferences()
 	v.validateIntegrationCoverage()
 	v.validateRequiredApprovals()
+	v.validateApprovals()
+	v.validateGates()
 }
 
 func (v *validator) validateWorkItems() map[string]bool {
@@ -84,9 +93,89 @@ func (v *validator) validateWorkReferences() {
 			}
 		}
 		for _, blocker := range item.BlockedBy {
-			if !v.workIDs[blocker] {
-				v.addWorkFinding("work.blocker_unknown", item.ID, fmt.Sprintf("work item %q is blocked by unknown work item %q", item.ID, blocker))
+			v.validateBlocker(item, blocker)
+		}
+	}
+}
+
+func (v *validator) validateBlocker(item state.WorkItem, blocker string) {
+	switch {
+	case strings.HasPrefix(blocker, "question:"):
+		id := strings.TrimPrefix(blocker, "question:")
+		question, ok := v.questions[id]
+		if !ok {
+			v.addWorkFinding("work.blocker_question_unknown", item.ID, fmt.Sprintf("work item %q is blocked by unknown question %q", item.ID, id))
+			return
+		}
+		if question.Status == "answered" {
+			v.addWorkFinding("work.blocker_question_resolved", item.ID, fmt.Sprintf("work item %q is blocked by resolved question %q", item.ID, id))
+			return
+		}
+		if question.WorkID != "" && question.WorkID != item.ID {
+			v.addWorkFinding("work.blocker_question_mismatch", item.ID, fmt.Sprintf("work item %q is blocked by question %q for work item %q", item.ID, id, question.WorkID))
+		}
+	case strings.HasPrefix(blocker, "approval:"):
+		id := strings.TrimPrefix(blocker, "approval:")
+		approval, ok := v.approvals[id]
+		if !ok {
+			v.addWorkFinding("work.blocker_approval_unknown", item.ID, fmt.Sprintf("work item %q is blocked by unknown approval %q", item.ID, id))
+			return
+		}
+		if approval.Status != "pending" {
+			v.addWorkFinding("work.blocker_approval_resolved", item.ID, fmt.Sprintf("work item %q is blocked by non-pending approval %q", item.ID, id))
+		}
+	default:
+		if !v.workIDs[blocker] {
+			v.addWorkFinding("work.blocker_unknown", item.ID, fmt.Sprintf("work item %q is blocked by unknown work item %q", item.ID, blocker))
+		}
+	}
+}
+
+func (v *validator) validateIntakePaths() {
+	if !isRepoLocalPath(v.state.Intake.ScopePath) {
+		v.addTargetFinding("intake.scope_path_invalid", "", fmt.Sprintf("intake scope path %q is not repo-local", v.state.Intake.ScopePath))
+	}
+	if !isRepoLocalPath(v.state.Intake.PlanPath) {
+		v.addTargetFinding("intake.plan_path_invalid", "", fmt.Sprintf("intake plan path %q is not repo-local", v.state.Intake.PlanPath))
+	}
+}
+
+func (v *validator) validateApprovals() {
+	for _, approval := range v.state.Approvals {
+		if !isRepoLocalPath(approval.Artifact) {
+			v.addTargetFinding("approval.artifact_path_invalid", approval.ID, fmt.Sprintf("approval %q artifact path %q is not repo-local", approval.ID, approval.Artifact))
+		}
+	}
+}
+
+func (v *validator) validateGates() {
+	for _, gate := range v.state.Gates {
+		if gate.WorkID != "" && !v.workIDs[gate.WorkID] {
+			v.addTargetFinding("gate.work_unknown", gate.ID, fmt.Sprintf("gate run %q references unknown work item %q", gate.ID, gate.WorkID))
+		}
+		if !isRepoLocalPath(gate.OutputPath) {
+			v.addTargetFinding("gate.output_path_invalid", gate.ID, fmt.Sprintf("gate run %q output path %q is not repo-local", gate.ID, gate.OutputPath))
+		}
+	}
+}
+
+func (v *validator) validateAllowedWriteConflicts() {
+	owners := map[string]string{}
+	for _, item := range sortedWork(v.state.Work) {
+		if !activeWork(item.Status) || len(item.AllowedWriteSet) == 0 {
+			continue
+		}
+		for _, path := range sortedStrings(item.AllowedWriteSet) {
+			if !isRepoLocalPath(path) {
+				continue
 			}
+			canonical := canonicalRepoPath(path)
+			if owner, ok := owners[canonical]; ok && owner != item.ID {
+				v.addWorkFinding("work.allowed_write_conflict", owner, fmt.Sprintf("work item %q and work item %q both allow writes to %q", owner, item.ID, canonical))
+				v.addWorkFinding("work.allowed_write_conflict", item.ID, fmt.Sprintf("work item %q and work item %q both allow writes to %q", owner, item.ID, canonical))
+				continue
+			}
+			owners[canonical] = item.ID
 		}
 	}
 }
@@ -131,17 +220,40 @@ func (v *validator) detectCycle(id string, visiting map[string]bool, visited map
 func (v *validator) validateWorkFiles() {
 	for _, item := range v.state.Work {
 		for _, path := range item.ContextFiles {
+			if !isRepoLocalPath(path) {
+				v.addWorkFinding("work.context_path_invalid", item.ID, fmt.Sprintf("work item %q context path %q is not repo-local", item.ID, path))
+				continue
+			}
 			if !pathExists(v.root, path) {
 				v.addWorkFinding("work.context_missing", item.ID, fmt.Sprintf("work item %q references missing context file %q", item.ID, path))
 			}
 		}
 		for _, path := range item.TargetFiles {
+			if !isRepoLocalPath(path) {
+				v.addWorkFinding("work.target_path_invalid", item.ID, fmt.Sprintf("work item %q target path %q is not repo-local", item.ID, path))
+				continue
+			}
 			parent := filepath.Dir(path)
 			if parent == "." || parent == "" {
 				continue
 			}
 			if !dirExists(v.root, parent) {
 				v.addWorkFinding("work.target_parent_missing", item.ID, fmt.Sprintf("work item %q targets %q but parent directory %q does not exist", item.ID, path, parent))
+			}
+		}
+		for _, path := range item.TestFiles {
+			if !isRepoLocalPath(path) {
+				v.addWorkFinding("work.test_path_invalid", item.ID, fmt.Sprintf("work item %q test path %q is not repo-local", item.ID, path))
+			}
+		}
+		for _, path := range item.AllowedWriteSet {
+			if !isRepoLocalPath(path) {
+				v.addWorkFinding("work.allowed_write_path_invalid", item.ID, fmt.Sprintf("work item %q allowed write path %q is not repo-local", item.ID, path))
+			}
+		}
+		for _, evidence := range item.Evidence {
+			if !isRepoLocalPath(evidence.Path) {
+				v.addWorkFinding("work.evidence_path_invalid", item.ID, fmt.Sprintf("work item %q evidence path %q is not repo-local", item.ID, evidence.Path))
 			}
 		}
 	}
@@ -158,6 +270,14 @@ func (v *validator) validateContracts() map[string]bool {
 			v.addTargetFinding("contract.id_duplicate", contract.ID, fmt.Sprintf("contract id %q is duplicated", contract.ID))
 		}
 		ids[contract.ID] = true
+		for _, example := range contract.Examples {
+			if isPathLike(example) && !isRepoLocalPath(example) {
+				v.addTargetFinding("contract.example_path_invalid", contract.ID, fmt.Sprintf("contract %q example path %q is not repo-local", contract.ID, example))
+			}
+		}
+		if isPathLike(contract.Verification) && !isRepoLocalPath(contract.Verification) {
+			v.addTargetFinding("contract.verification_path_invalid", contract.ID, fmt.Sprintf("contract %q verification path %q is not repo-local", contract.ID, contract.Verification))
+		}
 	}
 	return ids
 }
@@ -297,6 +417,57 @@ func hasApprovalType(approvals []state.Approval, approvalType string) bool {
 		}
 	}
 	return false
+}
+
+func questionsByID(questions []state.Question) map[string]state.Question {
+	byID := make(map[string]state.Question, len(questions))
+	for _, question := range questions {
+		if question.ID != "" {
+			byID[question.ID] = question
+		}
+	}
+	return byID
+}
+
+func approvalsByID(approvals []state.Approval) map[string]state.Approval {
+	byID := make(map[string]state.Approval, len(approvals))
+	for _, approval := range approvals {
+		if approval.ID != "" {
+			byID[approval.ID] = approval
+		}
+	}
+	return byID
+}
+
+func isRepoLocalPath(path string) bool {
+	if path == "" || filepath.IsAbs(path) {
+		return path == ""
+	}
+	clean := filepath.Clean(path)
+	return clean != ".." && !strings.HasPrefix(clean, ".."+string(filepath.Separator))
+}
+
+func canonicalRepoPath(path string) string {
+	return filepath.ToSlash(filepath.Clean(path))
+}
+
+func isPathLike(value string) bool {
+	if value == "" {
+		return false
+	}
+	return filepath.IsAbs(value) || strings.HasPrefix(value, ".") || strings.ContainsAny(value, `/\`)
+}
+
+func activeWork(status state.WorkStatus) bool {
+	return status != state.WorkDone && status != state.WorkFailed && status != state.WorkAbandoned
+}
+
+func sortedWork(items []state.WorkItem) []state.WorkItem {
+	sorted := append([]state.WorkItem(nil), items...)
+	sort.Slice(sorted, func(i, j int) bool {
+		return sorted[i].ID < sorted[j].ID
+	})
+	return sorted
 }
 
 func pathExists(root string, path string) bool {

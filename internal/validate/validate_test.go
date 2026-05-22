@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/sphericalkat/workctl/internal/initx"
+	"github.com/sphericalkat/workctl/internal/question"
 	"github.com/sphericalkat/workctl/internal/state"
 	"github.com/sphericalkat/workctl/internal/store"
 	"github.com/sphericalkat/workctl/internal/testutil"
@@ -48,6 +49,73 @@ func TestValidateFailsUnknownWorkDependency(t *testing.T) {
 	}
 }
 
+func TestValidatePassesQuestionBlockedWorkAfterQuestionCreate(t *testing.T) {
+	root := initializedRepo(t)
+	writeState(t, root, func(st *state.State) {
+		st.Work = []state.WorkItem{
+			{ID: "W001", Kind: state.WorkImplementation, Role: state.RoleWorker, Status: state.WorkReady, Title: "Needs answer"},
+		}
+	})
+	if err := question.Create(root, state.Question{ID: "q-1", WorkID: "W001", Prompt: "Which path?", Kind: "clarification"}); err != nil {
+		t.Fatalf("Create() error = %v", err)
+	}
+
+	result, err := Run(root)
+
+	if err != nil {
+		t.Fatalf("Run() error = %v", err)
+	}
+	if !result.OK {
+		t.Fatalf("Run() OK = false, want true: %+v", result.Findings)
+	}
+}
+
+func TestValidateChecksStructuredBlockers(t *testing.T) {
+	root := initializedRepo(t)
+	writeState(t, root, func(st *state.State) {
+		st.Work = []state.WorkItem{
+			{ID: "W001", Kind: state.WorkImplementation, Role: state.RoleWorker, Status: state.WorkBlockedOnQuestion, Title: "Question", BlockedBy: []string{"question:q-missing"}},
+			{ID: "W002", Kind: state.WorkImplementation, Role: state.RoleWorker, Status: state.WorkBlockedOnApproval, Title: "Approval", BlockedBy: []string{"approval:a-missing"}},
+		}
+	})
+
+	result, err := Run(root)
+
+	if err != nil {
+		t.Fatalf("Run() error = %v", err)
+	}
+	if result.OK {
+		t.Fatal("Run() OK = true, want false")
+	}
+	if !hasFinding(result.Findings, "work.blocker_question_unknown", "W001") {
+		t.Fatalf("Findings missing unknown question blocker: %+v", result.Findings)
+	}
+	if !hasFinding(result.Findings, "work.blocker_approval_unknown", "W002") {
+		t.Fatalf("Findings missing unknown approval blocker: %+v", result.Findings)
+	}
+}
+
+func TestValidateFailsGateRunWithUnknownWorkID(t *testing.T) {
+	root := initializedRepo(t)
+	writeState(t, root, func(st *state.State) {
+		st.Gates = []state.GateRun{
+			{ID: "gate-1", WorkID: "W404", Command: "go test ./...", OutputPath: ".workctl/logs/gate.log", Status: "passed"},
+		}
+	})
+
+	result, err := Run(root)
+
+	if err != nil {
+		t.Fatalf("Run() error = %v", err)
+	}
+	if result.OK {
+		t.Fatal("Run() OK = true, want false")
+	}
+	if !hasFinding(result.Findings, "gate.work_unknown", "gate-1") {
+		t.Fatalf("Findings missing unknown gate work error: %+v", result.Findings)
+	}
+}
+
 func TestValidateFailsWorkCycle(t *testing.T) {
 	root := initializedRepo(t)
 	writeState(t, root, func(st *state.State) {
@@ -67,6 +135,88 @@ func TestValidateFailsWorkCycle(t *testing.T) {
 	}
 	if !hasFinding(result.Findings, "work.dependency_cycle", "W001") && !hasFinding(result.Findings, "work.dependency_cycle", "W002") {
 		t.Fatalf("Findings missing cycle error: %+v", result.Findings)
+	}
+}
+
+func TestValidateRejectsAbsoluteAndEscapingStatePaths(t *testing.T) {
+	root := initializedRepo(t)
+	writeState(t, root, func(st *state.State) {
+		st.Intake.ScopePath = "/tmp/scope.md"
+		st.Intake.PlanPath = "../plan.md"
+		st.Work = []state.WorkItem{
+			{
+				ID:              "W001",
+				Kind:            state.WorkImplementation,
+				Role:            state.RoleWorker,
+				Status:          state.WorkReady,
+				Title:           "Implementation",
+				ContextFiles:    []string{"/tmp/context.md"},
+				TargetFiles:     []string{"../target.go"},
+				TestFiles:       []string{"tests/../outside/../../bad_test.go"},
+				AllowedWriteSet: []string{"/tmp/write.go"},
+				Evidence:        []state.Evidence{{Type: "test", Path: "../evidence.log"}},
+			},
+		}
+		st.Approvals = []state.Approval{
+			{ID: "approval-1", Type: "scope_approval", Status: "pending", Artifact: "/tmp/approval.md"},
+			{ID: "approval-2", Type: "plan_approval", Status: "pending", Artifact: "../approval.md"},
+		}
+		st.Contracts = []state.Contract{
+			{ID: "contract-1", Examples: []string{"/tmp/example.json"}, Verification: "../verify.md"},
+		}
+		st.Gates = []state.GateRun{
+			{ID: "gate-1", WorkID: "W001", OutputPath: "/tmp/gate.log", Status: "passed"},
+		}
+	})
+
+	result, err := Run(root)
+
+	if err != nil {
+		t.Fatalf("Run() error = %v", err)
+	}
+	for _, tt := range []struct {
+		code   string
+		target string
+	}{
+		{code: "intake.scope_path_invalid", target: ""},
+		{code: "intake.plan_path_invalid", target: ""},
+		{code: "work.context_path_invalid", target: "W001"},
+		{code: "work.target_path_invalid", target: "W001"},
+		{code: "work.test_path_invalid", target: "W001"},
+		{code: "work.allowed_write_path_invalid", target: "W001"},
+		{code: "work.evidence_path_invalid", target: "W001"},
+		{code: "approval.artifact_path_invalid", target: "approval-1"},
+		{code: "approval.artifact_path_invalid", target: "approval-2"},
+		{code: "contract.example_path_invalid", target: "contract-1"},
+		{code: "contract.verification_path_invalid", target: "contract-1"},
+		{code: "gate.output_path_invalid", target: "gate-1"},
+	} {
+		if !hasFinding(result.Findings, tt.code, tt.target) {
+			t.Fatalf("Findings missing %s/%s: %+v", tt.code, tt.target, result.Findings)
+		}
+	}
+}
+
+func TestValidateFailsOverlappingAllowedWriteSets(t *testing.T) {
+	root := initializedRepo(t)
+	writeState(t, root, func(st *state.State) {
+		st.Work = []state.WorkItem{
+			{ID: "W001", Kind: state.WorkImplementation, Role: state.RoleWorker, Status: state.WorkReady, Title: "One", AllowedWriteSet: []string{"internal/foo.go", "internal/one.go"}},
+			{ID: "W002", Kind: state.WorkImplementation, Role: state.RoleWorker, Status: state.WorkClaimed, Title: "Two", AllowedWriteSet: []string{"internal/foo.go", "internal/two.go"}},
+			{ID: "W003", Kind: state.WorkImplementation, Role: state.RoleWorker, Status: state.WorkDone, Title: "Done", AllowedWriteSet: []string{"internal/foo.go"}},
+		}
+	})
+
+	result, err := Run(root)
+
+	if err != nil {
+		t.Fatalf("Run() error = %v", err)
+	}
+	if result.OK {
+		t.Fatal("Run() OK = true, want false")
+	}
+	if !hasFinding(result.Findings, "work.allowed_write_conflict", "W001") {
+		t.Fatalf("Findings missing allowed write conflict: %+v", result.Findings)
 	}
 }
 

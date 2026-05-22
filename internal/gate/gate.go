@@ -39,6 +39,13 @@ func Run(root string, workID string, cmd Command) (state.GateRun, error) {
 	if err := s.EnsureDirs(); err != nil {
 		return state.GateRun{}, err
 	}
+	st, err := s.LoadState()
+	if err != nil {
+		return state.GateRun{}, err
+	}
+	if !hasWorkID(st.Work, workID) {
+		return state.GateRun{}, fmt.Errorf("work item %q not found", workID)
+	}
 
 	started := time.Now().UTC()
 	logsDir := filepath.Join(root, ".workctl", "logs")
@@ -89,14 +96,7 @@ func Run(root string, workID string, cmd Command) (state.GateRun, error) {
 		Status:     status,
 	}
 
-	st, err := s.LoadState()
-	if err != nil {
-		return state.GateRun{}, err
-	}
 	st.Gates = append(st.Gates, run)
-	if err := s.SaveState(st); err != nil {
-		return state.GateRun{}, err
-	}
 	if err := s.AppendEvent(state.Event{
 		ID:        fmt.Sprintf("evt-gate.%s-%s-%d", status, workID, time.Now().UTC().UnixNano()),
 		Type:      "gate." + status,
@@ -113,7 +113,19 @@ func Run(root string, workID string, cmd Command) (state.GateRun, error) {
 	}); err != nil {
 		return state.GateRun{}, err
 	}
+	if err := s.SaveState(st); err != nil {
+		return state.GateRun{}, err
+	}
 	return run, nil
+}
+
+func hasWorkID(items []state.WorkItem, id string) bool {
+	for _, item := range items {
+		if item.ID == id {
+			return true
+		}
+	}
+	return false
 }
 
 func commandString(cmd Command) string {

@@ -44,6 +44,9 @@ func TestQuestionCreateBlocksWorkItem(t *testing.T) {
 	if st.Work[0].Status != state.WorkBlockedOnQuestion {
 		t.Fatalf("Work.Status = %q, want %q", st.Work[0].Status, state.WorkBlockedOnQuestion)
 	}
+	if len(st.Work[0].BlockedBy) != 1 || st.Work[0].BlockedBy[0] != "question:q1" {
+		t.Fatalf("Work.BlockedBy = %+v, want [question:q1]", st.Work[0].BlockedBy)
+	}
 }
 
 func TestQuestionCreateAllocatesNextID(t *testing.T) {

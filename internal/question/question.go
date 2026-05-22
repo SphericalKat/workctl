@@ -34,17 +34,14 @@ func Create(root string, q state.Question) error {
 		for i := range st.Work {
 			if st.Work[i].ID == q.WorkID {
 				st.Work[i].Status = state.WorkBlockedOnQuestion
-				st.Work[i].BlockedBy = append(st.Work[i].BlockedBy, q.ID)
+				st.Work[i].BlockedBy = append(st.Work[i].BlockedBy, "question:"+q.ID)
 				break
 			}
 		}
 	}
 
 	now := time.Now().UTC().Format(time.RFC3339)
-	if err := s.SaveState(st); err != nil {
-		return err
-	}
-	return s.AppendEvent(state.Event{
+	if err := s.AppendEvent(state.Event{
 		ID:        "evt-question-created-" + q.ID,
 		Type:      "question.created",
 		Actor:     "workctl",
@@ -53,7 +50,10 @@ func Create(root string, q state.Question) error {
 		Payload: map[string]any{
 			"question_id": q.ID,
 		},
-	})
+	}); err != nil {
+		return err
+	}
+	return s.SaveState(st)
 }
 
 func List(root string) ([]state.Question, error) {
@@ -100,9 +100,6 @@ func Answer(root string, id string, answer string) error {
 		Summary:    answer,
 		RecordedAt: now,
 	})
-	if err := s.SaveState(st); err != nil {
-		return err
-	}
 	if err := s.AppendEvent(state.Event{
 		ID:        "evt-question-answered-" + id,
 		Type:      "question.answered",
@@ -115,7 +112,7 @@ func Answer(root string, id string, answer string) error {
 	}); err != nil {
 		return err
 	}
-	return s.AppendEvent(state.Event{
+	if err := s.AppendEvent(state.Event{
 		ID:        "evt-decision-" + id,
 		Type:      "decision.recorded",
 		Actor:     "workctl",
@@ -124,7 +121,10 @@ func Answer(root string, id string, answer string) error {
 			"decision_id": "decision-" + id,
 			"summary":     answer,
 		},
-	})
+	}); err != nil {
+		return err
+	}
+	return s.SaveState(st)
 }
 
 func hasQuestionID(questions []state.Question, id string) bool {
