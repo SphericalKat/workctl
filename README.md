@@ -18,6 +18,8 @@ go run ./cmd/workctl agent prompt --role coordinator
 
 After installing or placing the binary on `PATH`, use `workctl` instead of `go run ./cmd/workctl`.
 
+By default, `workctl init` leaves `.workctl/` tracked by Git. Use `workctl init --ignore` to add `.workctl/` to `.gitignore`, or `workctl init --track` to remove that ignore entry.
+
 Agents must use `workctl` commands to mutate state. They must not edit `.workctl/state.json` or `.workctl/events.jsonl` directly.
 
 State file paths are repo-local. Validation rejects absolute paths, `..` escapes, gate records for unknown work, and active work items with overlapping allowed write sets. Question and approval blockers are stored as `question:<id>` and `approval:<id>`; unprefixed blockers are work item IDs.
@@ -80,7 +82,7 @@ workctl work create --id work-001 --kind implementation --role worker --title "I
   --consumes contract-000 \
   --publishes contract-001 \
   --claim-ttl 600
-workctl work update work-001 --status ready --blocked-by approval-001
+workctl work update work-001 --status ready --blocked-by approval:approval-001
 workctl work next --role worker --json
 workctl work claim work-001 --agent agent-001
 workctl gate run work-001 -- go test ./...
@@ -91,6 +93,8 @@ workctl contract list --json
 workctl contract impact contract-001 --json
 workctl contract changed contract-001 --summary "Provider behavior changed"
 ```
+
+Use `workctl work complete` to mark work `done`; `workctl work update --status done` is rejected so completion cannot bypass evidence or required gates.
 
 ## Protocol
 

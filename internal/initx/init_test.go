@@ -43,6 +43,44 @@ func TestInitCreatesWorkctlTree(t *testing.T) {
 	assertFileContains(t, filepath.Join(s.WorkctlDir(), "skills", "worker.md"), "Do not ask the human directly")
 }
 
+func TestInitIgnoreWorkctlAddsGitignoreEntryAndConfig(t *testing.T) {
+	root := testutil.TempRepo(t)
+
+	if err := Run(root, Options{TrackWorkctlDir: false}); err != nil {
+		t.Fatalf("Run() error = %v", err)
+	}
+
+	st, err := store.New(root).LoadState()
+	if err != nil {
+		t.Fatalf("LoadState() error = %v", err)
+	}
+	if st.Config.TrackWorkctlDir {
+		t.Fatal("TrackWorkctlDir = true, want false")
+	}
+	assertFileContains(t, filepath.Join(root, ".gitignore"), ".workctl/")
+}
+
+func TestInitTrackWorkctlRemovesGitignoreEntryAndConfig(t *testing.T) {
+	root := testutil.TempRepo(t)
+	if err := os.WriteFile(filepath.Join(root, ".gitignore"), []byte("dist/\n.workctl/\n"), 0644); err != nil {
+		t.Fatalf("write .gitignore: %v", err)
+	}
+
+	if err := Run(root, Options{TrackWorkctlDir: true}); err != nil {
+		t.Fatalf("Run() error = %v", err)
+	}
+
+	st, err := store.New(root).LoadState()
+	if err != nil {
+		t.Fatalf("LoadState() error = %v", err)
+	}
+	if !st.Config.TrackWorkctlDir {
+		t.Fatal("TrackWorkctlDir = false, want true")
+	}
+	assertFileContains(t, filepath.Join(root, ".gitignore"), "dist/")
+	assertFileDoesNotContain(t, filepath.Join(root, ".gitignore"), ".workctl/")
+}
+
 func TestInitWritesAccurateProtocolSemantics(t *testing.T) {
 	root := testutil.TempRepo(t)
 
@@ -211,8 +249,8 @@ func TestInitIsIdempotentWhenStateExists(t *testing.T) {
 	if secondState.InitializedAt != firstState.InitializedAt {
 		t.Fatalf("InitializedAt changed on second Run(): got %q, want %q", secondState.InitializedAt, firstState.InitializedAt)
 	}
-	if secondState.Config.TrackWorkctlDir != firstState.Config.TrackWorkctlDir {
-		t.Fatalf("config changed on second Run(): got %t, want %t", secondState.Config.TrackWorkctlDir, firstState.Config.TrackWorkctlDir)
+	if secondState.Config.TrackWorkctlDir {
+		t.Fatal("TrackWorkctlDir = true after second Run(), want false")
 	}
 
 	events, err := s.LoadEvents()

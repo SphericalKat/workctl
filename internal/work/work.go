@@ -54,6 +54,9 @@ func Update(root string, id string, in UpdateInput) error {
 			if !validStatus(status) {
 				return fmt.Errorf("invalid work status %q", status)
 			}
+			if status == state.WorkDone {
+				return fmt.Errorf("work status %q must use work complete after evidence and required gates pass", status)
+			}
 			st.Work[i].Status = status
 		}
 		if in.Title != nil {
@@ -194,6 +197,9 @@ func Complete(root string, id string) error {
 		}
 		if st.Work[i].Status != state.WorkNeedsReview {
 			return fmt.Errorf("work item %q is %q, not needs_review", id, st.Work[i].Status)
+		}
+		if len(st.Work[i].Evidence) == 0 {
+			return fmt.Errorf("work item %q requires evidence before completion", id)
 		}
 		for _, gate := range st.Work[i].Gates {
 			if !hasPassingGate(st.Gates, id, gate) {

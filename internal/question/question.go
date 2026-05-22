@@ -23,6 +23,9 @@ func Create(root string, q state.Question) error {
 		return err
 	}
 
+	if q.WorkID != "" && !hasWorkID(st.Work, q.WorkID) {
+		return fmt.Errorf("work item %q not found", q.WorkID)
+	}
 	if q.ID == "" {
 		q.ID = nextQuestionID(st.Questions)
 	} else if hasQuestionID(st.Questions, q.ID) {
@@ -54,6 +57,15 @@ func Create(root string, q state.Question) error {
 		return err
 	}
 	return s.SaveState(st)
+}
+
+func hasWorkID(items []state.WorkItem, id string) bool {
+	for _, item := range items {
+		if item.ID == id {
+			return true
+		}
+	}
+	return false
 }
 
 func List(root string) ([]state.Question, error) {

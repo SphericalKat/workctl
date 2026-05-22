@@ -299,7 +299,7 @@ func TestCompleteRequiresPassingGates(t *testing.T) {
 	root := initializedRepo(t)
 	writeState(t, root, func(st *state.State) {
 		st.Work = []state.WorkItem{
-			{ID: "W001", Kind: state.WorkImplementation, Role: state.RoleWorker, Status: state.WorkNeedsReview, Title: "Needs gates", Gates: []string{"go test ./..."}},
+			{ID: "W001", Kind: state.WorkImplementation, Role: state.RoleWorker, Status: state.WorkNeedsReview, Title: "Needs gates", Gates: []string{"go test ./..."}, Evidence: []state.Evidence{{Type: "test", Summary: "Ran tests"}}},
 			{ID: "W002", Kind: state.WorkImplementation, Role: state.RoleWorker, Status: state.WorkNeedsReview, Title: "Waived gates", Gates: []string{"go test ./..."}, Evidence: []state.Evidence{{Type: "approval-waiver", Summary: "Coordinator waived gates"}}},
 		}
 		st.Gates = []state.GateRun{
@@ -338,11 +338,31 @@ func TestCompleteRequiresPassingGates(t *testing.T) {
 	}
 }
 
-func TestCompleteAllowsWorkWithNoRequiredGates(t *testing.T) {
+func TestCompleteRequiresEvidence(t *testing.T) {
 	root := initializedRepo(t)
 	writeState(t, root, func(st *state.State) {
 		st.Work = []state.WorkItem{
 			{ID: "W001", Kind: state.WorkImplementation, Role: state.RoleWorker, Status: state.WorkNeedsReview, Title: "No gates"},
+		}
+	})
+
+	if err := Complete(root, "W001"); err == nil {
+		t.Fatal("Complete() error = nil, want missing evidence error")
+	}
+	st, err := store.New(root).LoadState()
+	if err != nil {
+		t.Fatalf("LoadState() error = %v", err)
+	}
+	if findWork(t, st, "W001").Status != state.WorkNeedsReview {
+		t.Fatalf("W001 status = %q, want needs_review", findWork(t, st, "W001").Status)
+	}
+}
+
+func TestCompleteAllowsSubmittedWorkWithNoRequiredGates(t *testing.T) {
+	root := initializedRepo(t)
+	writeState(t, root, func(st *state.State) {
+		st.Work = []state.WorkItem{
+			{ID: "W001", Kind: state.WorkImplementation, Role: state.RoleWorker, Status: state.WorkNeedsReview, Title: "No gates", Evidence: []state.Evidence{{Type: "note", Summary: "Implementation evidence"}}},
 		}
 	})
 

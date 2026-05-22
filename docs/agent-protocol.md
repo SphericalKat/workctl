@@ -35,7 +35,7 @@ State-changing commands append the corresponding event before saving the updated
 Core commands:
 
 ```text
-workctl init
+workctl init [--track|--ignore]
 workctl status [--json]
 workctl event add --type <type> [--summary <summary>] [--work <work-id>] [--payload <key=value>]... [--json]
 workctl event list [--json]
@@ -84,6 +84,8 @@ workctl work claim <work-id> --agent <agent-id>
 workctl work submit <work-id> --evidence-type <type> [--summary <summary>] [--path <path>]
 workctl work complete <work-id>
 ```
+
+`workctl work update --status done` is not a valid completion path. Mark work `done` only with `workctl work complete <work-id>`, after evidence has been submitted and required gates have passing records.
 
 Contract and gate commands:
 
@@ -173,7 +175,7 @@ A gate record includes the command, exit code, status, and captured output or lo
 
 ## Validation
 
-`workctl validate` checks state and graph invariants, including dependencies, typed blockers, repo-local path fields, gate work references, allowed write set conflicts, contract references, integration coverage, required scope and plan approvals, duplicate identifiers, invalid statuses, and dependency cycles.
+`workctl validate` checks state and graph invariants, including dependencies, typed blockers, repo-local path fields, gate work references, allowed write set conflicts, contract references, integration coverage, required scope and plan approvals, duplicate identifiers, invalid statuses, completed work evidence, completed work required gates, and dependency cycles.
 
 Agents should run validation before submitting or completing meaningful work. If validation fails, fix the issue through normal commands or create a structured question when human direction is required.
 

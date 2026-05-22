@@ -8,17 +8,17 @@ import (
 	"github.com/sphericalkat/workctl/internal/store"
 )
 
-func Create(root string, approval state.Approval) error {
+func Create(root string, approval state.Approval) (state.Approval, error) {
 	s := store.New(root)
 	lock, err := s.TryLock()
 	if err != nil {
-		return err
+		return state.Approval{}, err
 	}
 	defer lock.Close()
 
 	st, err := s.LoadState()
 	if err != nil {
-		return err
+		return state.Approval{}, err
 	}
 
 	if approval.ID == "" {
@@ -40,9 +40,12 @@ func Create(root string, approval state.Approval) error {
 			"type":        approval.Type,
 		},
 	}); err != nil {
-		return err
+		return state.Approval{}, err
 	}
-	return s.SaveState(st)
+	if err := s.SaveState(st); err != nil {
+		return state.Approval{}, err
+	}
+	return approval, nil
 }
 
 func List(root string) ([]state.Approval, error) {

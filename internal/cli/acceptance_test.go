@@ -56,8 +56,17 @@ func TestCLIEndToEndCoordinatorWorkerFlow(t *testing.T) {
 	if code := run("contract", "create", "--id", "demo:file", "--provider", "W001", "--consumer", "W002", "--summary", "Demo file contract", "--invariant", "demo.txt exists", "--example", "cat demo.txt", "--verification", "test -f demo.txt", "--open-risk", "None"); code != 0 {
 		t.Fatalf("contract create code=%d stderr=%s", code, errb.String())
 	}
-	if code := run("work", "create", "--id", "W000", "--kind", "research", "--role", "planner", "--title", "Prepare demo plan", "--status", "done"); code != 0 {
+	if code := run("work", "create", "--id", "W000", "--kind", "research", "--role", "planner", "--title", "Prepare demo plan", "--status", "ready"); code != 0 {
 		t.Fatalf("dependency work create code=%d stderr=%s", code, errb.String())
+	}
+	if code := run("work", "claim", "W000", "--agent", "planner-1"); code != 0 {
+		t.Fatalf("dependency work claim code=%d stderr=%s", code, errb.String())
+	}
+	if code := run("work", "submit", "W000", "--evidence-type", "note", "--summary", "Prepared demo plan"); code != 0 {
+		t.Fatalf("dependency work submit code=%d stderr=%s", code, errb.String())
+	}
+	if code := run("work", "complete", "W000"); code != 0 {
+		t.Fatalf("dependency work complete code=%d stderr=%s", code, errb.String())
 	}
 	if code := run("work", "create", "--id", "W001", "--kind", "implementation", "--role", "worker", "--title", "Create demo file", "--depends-on", "W000", "--context-file", "scope.md", "--target-file", "demo.txt", "--test-file", "demo_test.txt", "--allowed-write", "demo.txt", "--gate", "true", "--publishes", "demo:file"); code != 0 {
 		t.Fatalf("work create code=%d stderr=%s", code, errb.String())

@@ -51,7 +51,25 @@ func Run(cfg Config) int {
 		if root == "" {
 			root = "."
 		}
-		if err := initx.Run(root, initx.Options{TrackWorkctlDir: true}); err != nil {
+		fs := flag.NewFlagSet("init", flag.ContinueOnError)
+		fs.SetOutput(cfg.Stderr)
+		track := fs.Bool("track", false, "")
+		ignore := fs.Bool("ignore", false, "")
+		if err := fs.Parse(cfg.Args[1:]); err != nil {
+			return 2
+		}
+		if rejectUnexpectedArgs(cfg, "workctl init", fs.Args()) {
+			return 2
+		}
+		if *track && *ignore {
+			_, _ = fmt.Fprintln(cfg.Stderr, "workctl init: --track and --ignore are mutually exclusive")
+			return 2
+		}
+		trackWorkctlDir := true
+		if *ignore {
+			trackWorkctlDir = false
+		}
+		if err := initx.Run(root, initx.Options{TrackWorkctlDir: trackWorkctlDir}); err != nil {
 			_, _ = fmt.Fprintf(cfg.Stderr, "workctl init: %v\n", err)
 			return 1
 		}
@@ -919,6 +937,12 @@ func runQuestionCreate(cfg Config, args []string) int {
 		_, _ = fmt.Fprintln(cfg.Stderr, "workctl question create: --kind is required")
 		return 2
 	}
+	if *workID != "" {
+		if _, err := work.Context(rootFromConfig(cfg), *workID); err != nil {
+			_, _ = fmt.Fprintf(cfg.Stderr, "workctl question create: %v\n", err)
+			return 1
+		}
+	}
 	if err := question.Create(rootFromConfig(cfg), state.Question{
 		WorkID: *workID,
 		Kind:   *kind,
@@ -984,6 +1008,7 @@ func runApprovalCreate(cfg Config, args []string) int {
 	title := fs.String("title", "", "")
 	summary := fs.String("summary", "", "")
 	artifact := fs.String("artifact", "", "")
+	jsonOut := fs.Bool("json", false, "")
 	var options listFlag
 	fs.Var(&options, "option", "")
 	fs.Var(&options, "options", "")
@@ -1001,22 +1026,26 @@ func runApprovalCreate(cfg Config, args []string) int {
 		_, _ = fmt.Fprintln(cfg.Stderr, "workctl approval create: --title is required")
 		return 2
 	}
-	if err := approval.Create(rootFromConfig(cfg), state.Approval{
+	created, err := approval.Create(rootFromConfig(cfg), state.Approval{
 		ID:       *id,
 		Type:     *typ,
 		Title:    *title,
 		Summary:  *summary,
 		Artifact: *artifact,
 		Options:  options.Values(),
-	}); err != nil {
+	})
+	if err != nil {
 		_, _ = fmt.Fprintf(cfg.Stderr, "workctl approval create: %v\n", err)
 		return 1
 	}
-	if *id == "" {
-		writeLine(cfg.Stdout, "Created approval")
+	if *jsonOut {
+		if err := writeJSON(cfg.Stdout, created); err != nil {
+			_, _ = fmt.Fprintf(cfg.Stderr, "workctl approval create: %v\n", err)
+			return 1
+		}
 		return 0
 	}
-	writeLine(cfg.Stdout, "Created approval %s", *id)
+	writeLine(cfg.Stdout, "Created approval %s", created.ID)
 	return 0
 }
 

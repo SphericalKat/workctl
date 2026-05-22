@@ -75,6 +75,46 @@ func TestRunInitCreatesWorkctlTree(t *testing.T) {
 	}
 }
 
+func TestRunInitSupportsTrackAndIgnoreFlags(t *testing.T) {
+	root := testutil.TempRepo(t)
+
+	if code, stderr := runCLI(root, "init", "--ignore"); code != 0 {
+		t.Fatalf("init --ignore code = %d, want 0; stderr = %q", code, stderr)
+	}
+	st, err := store.New(root).LoadState()
+	if err != nil {
+		t.Fatalf("LoadState() error = %v", err)
+	}
+	if st.Config.TrackWorkctlDir {
+		t.Fatal("TrackWorkctlDir = true after --ignore, want false")
+	}
+	gitignore, err := os.ReadFile(filepath.Join(root, ".gitignore"))
+	if err != nil {
+		t.Fatalf("ReadFile(.gitignore) error = %v", err)
+	}
+	if !strings.Contains(string(gitignore), ".workctl/") {
+		t.Fatalf(".gitignore missing .workctl/: %q", string(gitignore))
+	}
+
+	if code, stderr := runCLI(root, "init", "--track"); code != 0 {
+		t.Fatalf("init --track code = %d, want 0; stderr = %q", code, stderr)
+	}
+	st, err = store.New(root).LoadState()
+	if err != nil {
+		t.Fatalf("LoadState() error = %v", err)
+	}
+	if !st.Config.TrackWorkctlDir {
+		t.Fatal("TrackWorkctlDir = false after --track, want true")
+	}
+	gitignore, err = os.ReadFile(filepath.Join(root, ".gitignore"))
+	if err != nil {
+		t.Fatalf("ReadFile(.gitignore) error = %v", err)
+	}
+	if strings.Contains(string(gitignore), ".workctl/") {
+		t.Fatalf(".gitignore still contains .workctl/: %q", string(gitignore))
+	}
+}
+
 func TestRunStatusPrintsHumanSummary(t *testing.T) {
 	root := testutil.TempRepo(t)
 	if err := initx.Run(root, initx.Options{}); err != nil {
@@ -244,7 +284,7 @@ func TestRunIntakeQuestionApprovalCommands(t *testing.T) {
 	if !strings.Contains(statusOut, `"status": "questioning"`) {
 		t.Fatalf("intake status output missing questioning status: %q", statusOut)
 	}
-	if code, stderr := runCLI(root, "question", "create", "--work", "w1", "--prompt", "Which path?", "--kind", "clarification"); code != 0 {
+	if code, stderr := runCLI(root, "question", "create", "--prompt", "Which path?", "--kind", "clarification"); code != 0 {
 		t.Fatalf("question create code = %d, want 0; stderr = %q", code, stderr)
 	}
 	questionCode, questionErr, questionOut := runCLIWithOutput(root, "question", "list", "--json")
@@ -298,6 +338,22 @@ func TestRunQuestionCreateAllocatesIDsInQuestionPackage(t *testing.T) {
 	}
 	if st.Questions[0].ID != "q-1" || st.Questions[1].ID != "q-2" {
 		t.Fatalf("question IDs = %q, %q; want q-1, q-2", st.Questions[0].ID, st.Questions[1].ID)
+	}
+}
+
+func TestRunQuestionCreateRejectsUnknownWorkID(t *testing.T) {
+	root := testutil.TempRepo(t)
+	if err := initx.Run(root, initx.Options{}); err != nil {
+		t.Fatalf("init: %v", err)
+	}
+
+	code, stderr := runCLI(root, "question", "create", "--work", "missing", "--prompt", "Which path?", "--kind", "clarification")
+
+	if code != 1 {
+		t.Fatalf("question create code = %d, want 1; stderr = %q", code, stderr)
+	}
+	if !strings.Contains(stderr, `work item "missing" not found`) {
+		t.Fatalf("stderr missing unknown work error: %q", stderr)
 	}
 }
 
@@ -436,6 +492,32 @@ func TestRunWorkCreateAndUpdatePlannerGraphFields(t *testing.T) {
 	assertStrings(t, item.Publishes, []string{"api:v3"})
 	if item.ClaimTTLSeconds != 120 {
 		t.Fatalf("ClaimTTLSeconds = %d, want 120", item.ClaimTTLSeconds)
+	}
+}
+
+func TestRunWorkUpdateRejectsDoneStatus(t *testing.T) {
+	root := testutil.TempRepo(t)
+	if err := initx.Run(root, initx.Options{}); err != nil {
+		t.Fatalf("init: %v", err)
+	}
+	if code, stderr := runCLI(root, "work", "create", "--id", "W001", "--kind", "implementation", "--role", "worker", "--title", "Implement API"); code != 0 {
+		t.Fatalf("work create code = %d, want 0; stderr = %q", code, stderr)
+	}
+
+	code, stderr := runCLI(root, "work", "update", "W001", "--status", "done")
+
+	if code != 1 {
+		t.Fatalf("work update code = %d, want 1; stderr = %q", code, stderr)
+	}
+	if !strings.Contains(stderr, "use work complete") {
+		t.Fatalf("stderr missing work complete guidance: %q", stderr)
+	}
+	st, err := store.New(root).LoadState()
+	if err != nil {
+		t.Fatalf("LoadState() error = %v", err)
+	}
+	if st.Work[0].Status != state.WorkPending {
+		t.Fatalf("work status = %q, want pending", st.Work[0].Status)
 	}
 }
 
@@ -632,6 +714,45 @@ func TestRunApprovalCreateAndAnswerValidatesExactOptions(t *testing.T) {
 	}
 	if code, stderr := runCLI(root, "approval", "answer", "plan-approval", "approve"); code != 0 {
 		t.Fatalf("approval answer code = %d, want 0; stderr = %q", code, stderr)
+	}
+}
+
+func TestRunApprovalCreatePrintsGeneratedID(t *testing.T) {
+	root := testutil.TempRepo(t)
+	if err := initx.Run(root, initx.Options{}); err != nil {
+		t.Fatalf("init: %v", err)
+	}
+
+	code, stderr, stdout := runCLIWithOutput(root, "approval", "create", "--type", "plan_approval", "--title", "Approve plan")
+
+	if code != 0 {
+		t.Fatalf("approval create code = %d, want 0; stderr = %q", code, stderr)
+	}
+	if !strings.Contains(stdout, "approval-") {
+		t.Fatalf("approval create output missing generated ID: %q", stdout)
+	}
+}
+
+func TestRunApprovalCreateJSONPrintsCreatedApproval(t *testing.T) {
+	root := testutil.TempRepo(t)
+	if err := initx.Run(root, initx.Options{}); err != nil {
+		t.Fatalf("init: %v", err)
+	}
+
+	code, stderr, stdout := runCLIWithOutput(root, "approval", "create", "--type", "plan_approval", "--title", "Approve plan", "--json")
+
+	if code != 0 {
+		t.Fatalf("approval create --json code = %d, want 0; stderr = %q", code, stderr)
+	}
+	var created state.Approval
+	if err := json.Unmarshal([]byte(stdout), &created); err != nil {
+		t.Fatalf("approval create --json output is not JSON: %v; output = %q", err, stdout)
+	}
+	if !strings.HasPrefix(created.ID, "approval-") {
+		t.Fatalf("created ID = %q, want approval-*", created.ID)
+	}
+	if created.Status != "pending" {
+		t.Fatalf("created Status = %q, want pending", created.Status)
 	}
 }
 

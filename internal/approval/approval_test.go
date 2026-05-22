@@ -1,6 +1,7 @@
 package approval
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/sphericalkat/workctl/internal/initx"
@@ -9,12 +10,34 @@ import (
 	"github.com/sphericalkat/workctl/internal/testutil"
 )
 
+func TestApprovalCreateReturnsGeneratedID(t *testing.T) {
+	root := testutil.TempRepo(t)
+	if err := initx.Run(root, initx.Options{}); err != nil {
+		t.Fatalf("init: %v", err)
+	}
+
+	created, err := Create(root, state.Approval{
+		Type:  "plan_approval",
+		Title: "Approve plan",
+	})
+
+	if err != nil {
+		t.Fatalf("Create() error = %v", err)
+	}
+	if !strings.HasPrefix(created.ID, "approval-") {
+		t.Fatalf("created ID = %q, want approval-*", created.ID)
+	}
+	if created.Status != "pending" {
+		t.Fatalf("created Status = %q, want pending", created.Status)
+	}
+}
+
 func TestApprovalAnswerRecordsApprovalChoice(t *testing.T) {
 	root := testutil.TempRepo(t)
 	if err := initx.Run(root, initx.Options{}); err != nil {
 		t.Fatalf("init: %v", err)
 	}
-	if err := Create(root, state.Approval{
+	if _, err := Create(root, state.Approval{
 		ID:      "a1",
 		Type:    "scope_approval",
 		Title:   "Approve scope",
@@ -47,7 +70,7 @@ func TestApprovalAnswerRejectsChoicesOutsideOptions(t *testing.T) {
 	if err := initx.Run(root, initx.Options{}); err != nil {
 		t.Fatalf("init: %v", err)
 	}
-	if err := Create(root, state.Approval{
+	if _, err := Create(root, state.Approval{
 		ID:      "a1",
 		Type:    "plan_approval",
 		Title:   "Approve plan",

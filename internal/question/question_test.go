@@ -49,6 +49,25 @@ func TestQuestionCreateBlocksWorkItem(t *testing.T) {
 	}
 }
 
+func TestQuestionCreateRejectsUnknownWorkID(t *testing.T) {
+	root := testutil.TempRepo(t)
+	if err := initx.Run(root, initx.Options{}); err != nil {
+		t.Fatalf("init: %v", err)
+	}
+
+	if err := Create(root, state.Question{ID: "q1", WorkID: "missing", Prompt: "Which path?", Kind: "clarification"}); err == nil {
+		t.Fatal("Create() error = nil, want unknown work error")
+	}
+
+	st, err := store.New(root).LoadState()
+	if err != nil {
+		t.Fatalf("LoadState() error = %v", err)
+	}
+	if len(st.Questions) != 0 {
+		t.Fatalf("Questions length = %d, want 0", len(st.Questions))
+	}
+}
+
 func TestQuestionCreateAllocatesNextID(t *testing.T) {
 	root := testutil.TempRepo(t)
 	if err := initx.Run(root, initx.Options{}); err != nil {

@@ -81,6 +81,16 @@ func (v *validator) validateWorkItems() map[string]bool {
 		if isBlocked(item.Status) && len(item.BlockedBy) == 0 && !hasOpenQuestion(v.state.Questions, item.ID) && !hasPendingApproval(v.state.Approvals) {
 			v.addWorkFinding("work.blocker_missing", item.ID, fmt.Sprintf("work item %q is %q but has no blocker, open question, or pending approval", item.ID, item.Status))
 		}
+		if item.Status == state.WorkDone {
+			if len(item.Evidence) == 0 {
+				v.addWorkFinding("work.done_evidence_missing", item.ID, fmt.Sprintf("work item %q is done but has no evidence", item.ID))
+			}
+			for _, gate := range item.Gates {
+				if !hasPassingGate(v.state.Gates, item.ID, gate) {
+					v.addWorkFinding("work.done_gate_missing", item.ID, fmt.Sprintf("work item %q is done but required gate %q has no passing run", item.ID, gate))
+				}
+			}
+		}
 	}
 	return ids
 }
@@ -125,9 +135,26 @@ func (v *validator) validateBlocker(item state.WorkItem, blocker string) {
 			v.addWorkFinding("work.blocker_approval_resolved", item.ID, fmt.Sprintf("work item %q is blocked by non-pending approval %q", item.ID, id))
 		}
 	default:
-		if !v.workIDs[blocker] {
-			v.addWorkFinding("work.blocker_unknown", item.ID, fmt.Sprintf("work item %q is blocked by unknown work item %q", item.ID, blocker))
+		if v.workIDs[blocker] {
+			return
 		}
+		if question, ok := v.questions[blocker]; ok {
+			if question.Status == "answered" {
+				v.addWorkFinding("work.blocker_question_resolved", item.ID, fmt.Sprintf("work item %q is blocked by resolved question %q", item.ID, blocker))
+				return
+			}
+			if question.WorkID != "" && question.WorkID != item.ID {
+				v.addWorkFinding("work.blocker_question_mismatch", item.ID, fmt.Sprintf("work item %q is blocked by question %q for work item %q", item.ID, blocker, question.WorkID))
+			}
+			return
+		}
+		if approval, ok := v.approvals[blocker]; ok {
+			if approval.Status != "pending" {
+				v.addWorkFinding("work.blocker_approval_resolved", item.ID, fmt.Sprintf("work item %q is blocked by non-pending approval %q", item.ID, blocker))
+			}
+			return
+		}
+		v.addWorkFinding("work.blocker_unknown", item.ID, fmt.Sprintf("work item %q is blocked by unknown work item %q", item.ID, blocker))
 	}
 }
 
@@ -170,12 +197,19 @@ func (v *validator) validateAllowedWriteConflicts() {
 				continue
 			}
 			canonical := canonicalRepoPath(path)
-			if owner, ok := owners[canonical]; ok && owner != item.ID {
-				v.addWorkFinding("work.allowed_write_conflict", owner, fmt.Sprintf("work item %q and work item %q both allow writes to %q", owner, item.ID, canonical))
-				v.addWorkFinding("work.allowed_write_conflict", item.ID, fmt.Sprintf("work item %q and work item %q both allow writes to %q", owner, item.ID, canonical))
-				continue
+			conflicted := false
+			for existing, owner := range owners {
+				if owner == item.ID || !pathsOverlap(existing, canonical) {
+					continue
+				}
+				v.addWorkFinding("work.allowed_write_conflict", owner, fmt.Sprintf("work item %q and work item %q both allow writes under %q and %q", owner, item.ID, existing, canonical))
+				v.addWorkFinding("work.allowed_write_conflict", item.ID, fmt.Sprintf("work item %q and work item %q both allow writes under %q and %q", owner, item.ID, existing, canonical))
+				conflicted = true
+				break
 			}
-			owners[canonical] = item.ID
+			if !conflicted {
+				owners[canonical] = item.ID
+			}
 		}
 	}
 }
@@ -320,11 +354,11 @@ func (v *validator) validateIntegrationCoverage() {
 }
 
 func (v *validator) validateRequiredApprovals() {
-	if v.state.Intake.ScopePath != "" && !hasApprovalType(v.state.Approvals, "scope_approval") {
-		v.addTargetFinding("approval.scope_missing", "", fmt.Sprintf("scope artifact %q requires a scope_approval approval", v.state.Intake.ScopePath))
+	if v.state.Intake.ScopePath != "" && !hasApprovedApprovalType(v.state.Approvals, "scope_approval") {
+		v.addTargetFinding("approval.scope_missing", "", fmt.Sprintf("scope artifact %q requires an approved scope_approval approval", v.state.Intake.ScopePath))
 	}
-	if v.state.Intake.PlanPath != "" && !hasApprovalType(v.state.Approvals, "plan_approval") {
-		v.addTargetFinding("approval.plan_missing", "", fmt.Sprintf("plan artifact %q requires a plan_approval approval", v.state.Intake.PlanPath))
+	if v.state.Intake.PlanPath != "" && !hasApprovedApprovalType(v.state.Approvals, "plan_approval") {
+		v.addTargetFinding("approval.plan_missing", "", fmt.Sprintf("plan artifact %q requires an approved plan_approval approval", v.state.Intake.PlanPath))
 	}
 }
 
@@ -410,9 +444,21 @@ func hasPendingApproval(approvals []state.Approval) bool {
 	return false
 }
 
-func hasApprovalType(approvals []state.Approval, approvalType string) bool {
+func hasPassingGate(gates []state.GateRun, workID string, gate string) bool {
+	for _, run := range gates {
+		if run.WorkID != workID || run.Status != "passed" || run.ExitCode != 0 {
+			continue
+		}
+		if run.Command == gate || run.ID == gate {
+			return true
+		}
+	}
+	return false
+}
+
+func hasApprovedApprovalType(approvals []state.Approval, approvalType string) bool {
 	for _, approval := range approvals {
-		if approval.Type == approvalType {
+		if approval.Type == approvalType && approval.Status == "answered" && approval.Answer == "approve" {
 			return true
 		}
 	}
@@ -449,6 +495,10 @@ func isRepoLocalPath(path string) bool {
 
 func canonicalRepoPath(path string) string {
 	return filepath.ToSlash(filepath.Clean(path))
+}
+
+func pathsOverlap(a string, b string) bool {
+	return a == b || strings.HasPrefix(a, b+"/") || strings.HasPrefix(b, a+"/")
 }
 
 func isPathLike(value string) bool {

@@ -8,6 +8,8 @@
 
 **Review hardening note, 2026-05-22:** Blockers are typed: `question:<id>` and `approval:<id>` refer to unresolved questions and pending approvals, while unprefixed blockers are work IDs. Validation rejects unknown gate work references, absolute or escaping repo path fields, and active work items with overlapping non-empty allowed write sets.
 
+**Final review hardening note, 2026-05-22:** Validation remains compatible with legacy bare question and approval blocker IDs when the referenced question or approval exists, but `question:<id>` and `approval:<id>` remain the documented form. Allowed write conflicts include path containment overlaps. `workctl init` defaults to tracking `.workctl/`; `--ignore` records the ignore choice in state config and `.gitignore`, while `--track` removes the `.workctl/` ignore entry.
+
 **Planner command surface note, 2026-05-22:** Planners can now build the control-plane graph through commands instead of hand-editing `.workctl/state.json`: `workctl intake draft-plan/approve-plan`, `workctl work create` with full graph flags, `workctl work update`, `workctl contract create`, and `workctl approval create`.
 
 **Tech Stack:** Go 1.24+, standard library only for product code, JSON state, JSONL event log, YAML-like config emitted as plain text but parsed through a minimal internal parser.
@@ -1431,7 +1433,8 @@ Behavior:
 - `Next` returns ready work matching role.
 - `Claim` only works for `ready` work.
 - `Submit` appends evidence and moves to `needs_review`.
-- `Complete` requires required gates to have passing `GateRun` records unless evidence includes `approval-waiver`.
+- `Update` rejects `done`; completion must go through `Complete`.
+- `Complete` requires at least one evidence entry and required gates to have passing `GateRun` records.
 - Every mutation appends an event.
 
 - [ ] **Step 4: Wire CLI commands**
