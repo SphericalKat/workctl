@@ -30,7 +30,7 @@ Workers, planners, reviewers, and scouts create structured questions with `workc
 
 ## Command Protocol
 
-State-changing commands append events and then save the updated state. Agent-facing commands that need machine parsing should use `--json` when available.
+State-changing commands generally save the updated state and then append the corresponding event. Agent-facing commands that need machine parsing should use `--json` when available.
 
 Core commands:
 
@@ -99,8 +99,8 @@ The normal mutation sequence is:
 
 1. Load current state.
 2. Validate the requested transition.
-3. Append an event.
-4. Save the new state.
+3. Save the new state.
+4. Append an event.
 
 If a command fails, agents should report the failure or create a structured question instead of bypassing the protocol.
 
@@ -108,7 +108,7 @@ If a command fails, agents should report the failure or create a structured ques
 
 A question asks for human input needed to proceed. Non-coordinator roles create questions with `workctl question create`; the coordinator presents them to the human and records answers with `workctl question answer` or `workctl decision record`.
 
-An approval gates a transition or exceptional action. Scope approval and plan approval are explicit approval objects in the protocol. Gate waivers and other risky actions should also be represented as approvals.
+An approval gates a transition or exceptional action. Scope approval and plan approval are explicit approval objects in the protocol. Required gates must pass before work completion.
 
 A decision records a durable answer, policy, or constraint. Decisions should be included in relevant context packs so later agents do not need to ask the same question again.
 
@@ -149,11 +149,11 @@ Validation should fail when meaningful provider and consumer relationships lack 
 
 Gates are verification commands attached to work. `workctl gate run <work-id> -- <command> [args...]` executes a command and records the result.
 
-A gate record includes the command, exit code, status, and captured output or log reference. Required gates must pass before work completion unless an explicit approval waives the requirement.
+A gate record includes the command, exit code, status, and captured output or log reference. Required gates must pass before work completion.
 
 ## Validation
 
-`workctl validate` checks state and graph invariants, including dependencies, blockers, context files, allowed write sets, gate definitions, contract references, integration coverage, and stale or impossible states.
+`workctl validate` checks state and graph invariants, including dependencies, blockers, referenced context and target paths, contract references, integration coverage, required scope and plan approvals, duplicate identifiers, invalid statuses, and dependency cycles.
 
 Agents should run validation before submitting or completing meaningful work. If validation fails, fix the issue through normal commands or create a structured question when human direction is required.
 
