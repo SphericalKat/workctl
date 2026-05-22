@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"testing"
@@ -42,8 +43,20 @@ func TestCLIEndToEndCoordinatorWorkerFlow(t *testing.T) {
 	if code := run("work", "next", "--role", "worker", "--json"); code != 0 {
 		t.Fatalf("work next code=%d stderr=%s", code, errb.String())
 	}
-	if out.String() == "" {
-		t.Fatal("expected ready work JSON")
+	var readyWork []struct {
+		ID     string `json:"id"`
+		Status string `json:"status"`
+		Role   string `json:"role"`
+		Title  string `json:"title"`
+	}
+	if err := json.Unmarshal(out.Bytes(), &readyWork); err != nil {
+		t.Fatalf("work next output is not JSON: %v; output=%q", err, out.String())
+	}
+	if len(readyWork) != 1 {
+		t.Fatalf("work next returned %d items, want 1: %+v", len(readyWork), readyWork)
+	}
+	if readyWork[0].ID != "W001" || readyWork[0].Status != "ready" || readyWork[0].Role != "worker" || readyWork[0].Title != "Create demo file" {
+		t.Fatalf("work next returned %+v, want W001 ready worker Create demo file", readyWork[0])
 	}
 	if code := run("validate"); code != 0 {
 		t.Fatalf("validate code=%d stdout=%s stderr=%s", code, out.String(), errb.String())
