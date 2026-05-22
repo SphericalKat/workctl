@@ -140,7 +140,7 @@ func (v *validator) validateWorkFiles() {
 			if parent == "." || parent == "" {
 				continue
 			}
-			if !pathExists(v.root, parent) {
+			if !dirExists(v.root, parent) {
 				v.addWorkFinding("work.target_parent_missing", item.ID, fmt.Sprintf("work item %q targets %q but parent directory %q does not exist", item.ID, path, parent))
 			}
 		}
@@ -296,6 +296,15 @@ func pathExists(root string, path string) bool {
 	}
 	_, err := os.Stat(checkPath)
 	return err == nil
+}
+
+func dirExists(root string, path string) bool {
+	checkPath := path
+	if !filepath.IsAbs(checkPath) {
+		checkPath = filepath.Join(root, path)
+	}
+	stat, err := os.Stat(checkPath)
+	return err == nil && stat.IsDir()
 }
 
 func sortedStrings(values []string) []string {

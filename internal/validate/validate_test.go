@@ -91,6 +91,30 @@ func TestValidateFailsMissingContextFile(t *testing.T) {
 	}
 }
 
+func TestValidateFailsTargetParentIsRegularFile(t *testing.T) {
+	root := initializedRepo(t)
+	writeState(t, root, func(st *state.State) {
+		st.Work = []state.WorkItem{
+			{ID: "W001", Kind: state.WorkImplementation, Role: state.RoleWorker, Status: state.WorkReady, Title: "Implementation", TargetFiles: []string{"not-dir/output.go"}},
+		}
+	})
+	if err := os.WriteFile(filepath.Join(root, "not-dir"), []byte("file"), 0644); err != nil {
+		t.Fatalf("write parent file: %v", err)
+	}
+
+	result, err := Run(root)
+
+	if err != nil {
+		t.Fatalf("Run() error = %v", err)
+	}
+	if result.OK {
+		t.Fatalf("Run() OK = true, want false")
+	}
+	if !hasFinding(result.Findings, "work.target_parent_missing", "W001") {
+		t.Fatalf("Findings missing target parent file error: %+v", result.Findings)
+	}
+}
+
 func TestValidateFailsMissingIntegrationCoverage(t *testing.T) {
 	root := initializedRepo(t)
 	writeState(t, root, func(st *state.State) {
