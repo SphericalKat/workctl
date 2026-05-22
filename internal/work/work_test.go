@@ -295,6 +295,35 @@ func TestUpdateRejectsGenericActiveStatuses(t *testing.T) {
 	}
 }
 
+func TestUpdateRejectsSemanticStatusNoops(t *testing.T) {
+	for _, status := range []state.WorkStatus{state.WorkClaimed, state.WorkImplementing} {
+		t.Run(string(status), func(t *testing.T) {
+			root := initializedRepo(t)
+			writeState(t, root, func(st *state.State) {
+				st.Work = []state.WorkItem{
+					{ID: "W001", Kind: state.WorkImplementation, Role: state.RoleWorker, Status: status, Title: "Semantic work", ClaimedBy: "agent-1", ClaimedAt: "2026-05-22T00:00:00Z"},
+				}
+			})
+
+			err := Update(root, "W001", UpdateInput{Status: stringPtr(string(status))})
+
+			if err == nil {
+				t.Fatal("Update() error = nil, want semantic no-op rejection")
+			}
+			if !strings.Contains(err.Error(), "semantic lifecycle command") {
+				t.Fatalf("Update() error = %q, want semantic lifecycle guidance", err.Error())
+			}
+			st, err := store.New(root).LoadState()
+			if err != nil {
+				t.Fatalf("LoadState() error = %v", err)
+			}
+			if item := findWork(t, st, "W001"); item.Status != status {
+				t.Fatalf("status = %q, want unchanged %q", item.Status, status)
+			}
+		})
+	}
+}
+
 func TestUpdateRejectsExecutableStatusWithIncompleteDependencies(t *testing.T) {
 	root := initializedRepo(t)
 	writeState(t, root, func(st *state.State) {

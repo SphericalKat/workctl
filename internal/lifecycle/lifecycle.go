@@ -130,15 +130,15 @@ func GenericStatusTransitionAllowed(current, next state.WorkStatus, candidate st
 	if !ValidStatus(next) {
 		return fmt.Errorf("invalid work status %q", next)
 	}
+	switch next {
+	case state.WorkClaimed, state.WorkPlanning, state.WorkImplementing, state.WorkVerifying, state.WorkNeedsReview, state.WorkDone:
+		return fmt.Errorf("work status %q requires a semantic lifecycle command", next)
+	}
 	if current == next {
 		return nil
 	}
 	if TerminalStatus(current) {
 		return fmt.Errorf("work item %q is terminal and cannot be reopened with work update", candidate.ID)
-	}
-	switch next {
-	case state.WorkClaimed, state.WorkPlanning, state.WorkImplementing, state.WorkVerifying, state.WorkNeedsReview, state.WorkDone:
-		return fmt.Errorf("work status %q requires a semantic lifecycle command", next)
 	}
 	if !state.CanTransition(current, next) {
 		return fmt.Errorf("illegal work status transition %q -> %q", current, next)
