@@ -175,6 +175,16 @@ func (v *validator) validateContractReferences() {
 			}
 		}
 	}
+	for _, contract := range v.state.Contracts {
+		if contract.Provider != "" && !v.workIDs[contract.Provider] {
+			v.addTargetFinding("contract.provider_unknown", contract.ID, fmt.Sprintf("contract %q has unknown provider work item %q", contract.ID, contract.Provider))
+		}
+		for _, consumer := range contract.Consumers {
+			if !v.workIDs[consumer] {
+				v.addTargetFinding("contract.consumer_unknown", contract.ID, fmt.Sprintf("contract %q has unknown consumer work item %q", contract.ID, consumer))
+			}
+		}
+	}
 }
 
 func (v *validator) validateIntegrationCoverage() {

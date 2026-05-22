@@ -980,5 +980,4 @@ func printHelp(w io.Writer) {
 	writeLine(w, "  event")
 	writeLine(w, "  gate")
 	writeLine(w, "  validate")
-	writeLine(w, "  reconcile")
 }

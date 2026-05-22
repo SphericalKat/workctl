@@ -160,6 +160,56 @@ func TestValidateFailsMissingIntegrationCoverage(t *testing.T) {
 	}
 }
 
+func TestValidateFailsUnknownContractProvider(t *testing.T) {
+	root := initializedRepo(t)
+	writeState(t, root, func(st *state.State) {
+		st.Contracts = []state.Contract{
+			{ID: "api:v1", Provider: "W404", Consumers: []string{"W001"}},
+		}
+		st.Work = []state.WorkItem{
+			{ID: "W001", Kind: state.WorkImplementation, Role: state.RoleWorker, Status: state.WorkReady, Title: "Consumer"},
+			{ID: "W002", Kind: state.WorkIntegration, Role: state.RoleWorker, Status: state.WorkReady, Title: "Integration coverage", Consumes: []string{"api:v1"}},
+		}
+	})
+
+	result, err := Run(root)
+
+	if err != nil {
+		t.Fatalf("Run() error = %v", err)
+	}
+	if result.OK {
+		t.Fatalf("Run() OK = true, want false")
+	}
+	if !hasFinding(result.Findings, "contract.provider_unknown", "api:v1") {
+		t.Fatalf("Findings missing unknown provider error: %+v", result.Findings)
+	}
+}
+
+func TestValidateFailsUnknownContractConsumerWithIntegrationCoverage(t *testing.T) {
+	root := initializedRepo(t)
+	writeState(t, root, func(st *state.State) {
+		st.Contracts = []state.Contract{
+			{ID: "api:v1", Provider: "W001", Consumers: []string{"W404"}},
+		}
+		st.Work = []state.WorkItem{
+			{ID: "W001", Kind: state.WorkImplementation, Role: state.RoleWorker, Status: state.WorkReady, Title: "Provider"},
+			{ID: "W002", Kind: state.WorkIntegration, Role: state.RoleWorker, Status: state.WorkReady, Title: "Integration coverage", Consumes: []string{"api:v1"}},
+		}
+	})
+
+	result, err := Run(root)
+
+	if err != nil {
+		t.Fatalf("Run() error = %v", err)
+	}
+	if result.OK {
+		t.Fatalf("Run() OK = true, want false")
+	}
+	if !hasFinding(result.Findings, "contract.consumer_unknown", "api:v1") {
+		t.Fatalf("Findings missing unknown consumer error: %+v", result.Findings)
+	}
+}
+
 func TestValidateFailsInvalidTransitionRecordedInState(t *testing.T) {
 	root := initializedRepo(t)
 	writeState(t, root, func(st *state.State) {

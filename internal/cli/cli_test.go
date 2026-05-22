@@ -28,6 +28,9 @@ func TestRunPrintsHelpForNoArgs(t *testing.T) {
 	if stdout.String() == "" {
 		t.Fatal("expected help output on stdout")
 	}
+	if strings.Contains(stdout.String(), "\n  reconcile") {
+		t.Fatalf("help output advertised reconcile: %q", stdout.String())
+	}
 }
 
 func TestRunRejectsUnknownCommand(t *testing.T) {
