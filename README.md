@@ -20,11 +20,14 @@ After installing or placing the binary on `PATH`, use `workctl` instead of `go r
 
 Agents must use `workctl` commands to mutate state. They must not edit `.workctl/state.json` or `.workctl/events.jsonl` directly.
 
+State file paths are repo-local. Validation rejects absolute paths, `..` escapes, gate records for unknown work, and active work items with overlapping allowed write sets. Question and approval blockers are stored as `question:<id>` and `approval:<id>`; unprefixed blockers are work item IDs.
+
 ## Common Commands
 
 ```bash
 workctl status
 workctl status --json
+workctl event add --type review.note --summary "Reviewed focused feedback"
 workctl event list
 workctl event list --json
 workctl validate
@@ -38,6 +41,8 @@ workctl intake start "seed request"
 workctl intake status --json
 workctl intake draft-scope --body-file scope.md
 workctl intake approve-scope
+workctl intake draft-plan --body-file plan.md
+workctl intake approve-plan
 ```
 
 Agent prompts and context:
@@ -54,8 +59,9 @@ Questions, approvals, and decisions:
 workctl question create --work work-001 --kind scope --prompt "Which path should this use?"
 workctl question list --json
 workctl question answer question-001 --answer "Use the existing path."
+workctl approval create --id approval-001 --type plan_approval --title "Approve plan" --artifact .workctl/artifacts/plan.md --option approve,reject
 workctl approval list --json
-workctl approval answer approval-001 approved
+workctl approval answer approval-001 approve
 workctl decision record --id decision-001 --summary "Use repo-local state only."
 workctl decision list --json
 ```
@@ -63,12 +69,24 @@ workctl decision list --json
 Work, contracts, and gates:
 
 ```bash
-workctl work create --id work-001 --kind implementation --role worker --title "Implement feature"
+workctl work create --id work-001 --kind implementation --role worker --title "Implement feature" \
+  --status pending \
+  --depends-on work-000 \
+  --context-file docs/agent-protocol.md \
+  --target-file internal/work/work.go \
+  --test-file internal/work/work_test.go \
+  --allowed-write internal/work/work.go,internal/work/work_test.go \
+  --gate "go test ./internal/work" \
+  --consumes contract-000 \
+  --publishes contract-001 \
+  --claim-ttl 600
+workctl work update work-001 --status ready --blocked-by approval-001
 workctl work next --role worker --json
 workctl work claim work-001 --agent agent-001
 workctl gate run work-001 -- go test ./...
 workctl work submit work-001 --evidence-type test --summary "go test ./... passed"
 workctl work complete work-001
+workctl contract create --id contract-001 --provider work-001 --consumer work-002 --summary "Feature contract" --invariant "Output is stable" --example "example input" --verification "go test ./..." --open-risk "Consumer coverage pending"
 workctl contract list --json
 workctl contract impact contract-001 --json
 workctl contract changed contract-001 --summary "Provider behavior changed"

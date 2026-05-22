@@ -30,13 +30,14 @@ Workers, planners, reviewers, and scouts create structured questions with `workc
 
 ## Command Protocol
 
-State-changing commands generally save the updated state and then append the corresponding event. Agent-facing commands that need machine parsing should use `--json` when available.
+State-changing commands append the corresponding event before saving the updated state. Agent-facing commands that need machine parsing should use `--json` when available.
 
 Core commands:
 
 ```text
 workctl init
 workctl status [--json]
+workctl event add --type <type> [--summary <summary>] [--work <work-id>] [--payload <key=value>]... [--json]
 workctl event list [--json]
 workctl validate [--json]
 workctl reconcile [--json]
@@ -49,6 +50,8 @@ workctl intake start "<seed>"
 workctl intake status [--json]
 workctl intake draft-scope --body-file <path>
 workctl intake approve-scope
+workctl intake draft-plan --body-file <path>
+workctl intake approve-plan
 ```
 
 Agent and context commands:
@@ -64,6 +67,7 @@ Question, approval, and decision commands:
 workctl question create [--work <work-id>] --kind <kind> --prompt <prompt>
 workctl question list [--json]
 workctl question answer <question-id> --answer <answer>
+workctl approval create [--id <id>] --type <type> --title <title> [--summary <summary>] [--artifact <path>] [--option <choice>]...
 workctl approval list [--json]
 workctl approval answer <approval-id> <choice>
 workctl decision record --id <id> --summary <summary> [--question-id <question-id>]
@@ -73,7 +77,8 @@ workctl decision list [--json]
 Work commands:
 
 ```text
-workctl work create --id <id> --kind <kind> --role <role> --title <title>
+workctl work create --id <id> --kind <kind> --role <role> --title <title> [--status <status>] [--depends-on <id>]... [--blocked-by <blocker>]... [--context-file <path>]... [--target-file <path>]... [--test-file <path>]... [--allowed-write <path>]... [--gate <command>]... [--consumes <contract-id>]... [--publishes <contract-id>]... [--claim-ttl <seconds>]
+workctl work update <work-id> [--status <status>] [--title <title>] [--kind <kind>] [--role <role>] [--depends-on <id>]... [--blocked-by <blocker>]... [--context-file <path>]... [--target-file <path>]... [--test-file <path>]... [--allowed-write <path>]... [--gate <command>]... [--consumes <contract-id>]... [--publishes <contract-id>]... [--claim-ttl <seconds>]
 workctl work next --role <role> [--json]
 workctl work claim <work-id> --agent <agent-id>
 workctl work submit <work-id> --evidence-type <type> [--summary <summary>] [--path <path>]
@@ -83,6 +88,7 @@ workctl work complete <work-id>
 Contract and gate commands:
 
 ```text
+workctl contract create --id <id> --provider <work-id> --summary <summary> [--consumer <work-id>]... [--invariant <text>]... [--example <text>]... [--verification <command-or-path>] [--open-risk <text>]...
 workctl contract list [--json]
 workctl contract impact <contract-id> [--json]
 workctl contract changed <contract-id> --summary <summary>
@@ -93,24 +99,34 @@ workctl gate run <work-id> -- <command> [args...]
 
 All durable state changes must go through `workctl` commands. Agents may read protocol artifacts, context packs, gate logs, and generated evidence files, but they must not hand-edit `.workctl/state.json` or `.workctl/events.jsonl`.
 
+Repeated list flags also accept comma-separated values where practical. For example, `--depends-on W001,W002` and repeated `--depends-on W001 --depends-on W002` produce the same ordered list.
+
 `.workctl/state.json` is the current snapshot. `.workctl/events.jsonl` is append-only history owned by `workctl`.
 
 The normal mutation sequence is:
 
 1. Load current state.
 2. Validate the requested transition.
-3. Save the new state.
-4. Append an event.
+3. Append an event.
+4. Save the new state.
 
 If a command fails, agents should report the failure or create a structured question instead of bypassing the protocol.
 
 ## Questions And Approvals
 
-A question asks for human input needed to proceed. Non-coordinator roles create questions with `workctl question create`; the coordinator presents them to the human and records answers with `workctl question answer` or `workctl decision record`.
+A question asks for human input needed to proceed. Non-coordinator roles create questions with `workctl question create`; the coordinator presents them to the human and records answers with `workctl question answer` or `workctl decision record --question-id`.
+
+When a question blocks a work item, the blocker entry uses `question:<question-id>`. Approval blockers use `approval:<approval-id>`. Unprefixed blockers are work-item IDs.
 
 An approval gates a transition or exceptional action. Scope approval and plan approval are explicit approval objects in the protocol. Required gates must pass before work completion.
 
+Approval choices are exact strings. Use `approve` for approvals that define that option; `approved` is a different value and is rejected unless explicitly listed as an option.
+
 A decision records a durable answer, policy, or constraint. Decisions should be included in relevant context packs so later agents do not need to ask the same question again.
+
+## Events
+
+`workctl event add` records agent-visible narrative or audit events. Event IDs and timestamps are generated by `workctl`; callers provide the event type and either a summary or payload values.
 
 ## Work Items
 
@@ -137,6 +153,10 @@ Work items describe bounded units of agent work. A work item can include:
 
 Workers should run `workctl work context <work-id> --json` before editing. The returned context is the source of truth for required reading, allowed writes, gates, and contract obligations.
 
+Planners should create the graph through `workctl work create`, `workctl work update`, `workctl contract create`, and `workctl approval create`. `work update` replaces list fields only when the corresponding flag is present, so omitted fields are left unchanged.
+
+File path fields in state are repository-local paths. Absolute paths and `..` escapes are invalid for context files, target files, test files, allowed write sets, evidence paths, intake artifacts, approval artifacts, gate output paths, and path-like contract examples or verification entries. Active work items with overlapping non-empty allowed write sets are invalid unless they are the same work item.
+
 ## Contracts
 
 Contracts describe important provider and consumer boundaries. A contract records the behavior summary, invariants, examples, verification strategy, consumers, providers, and open risks.
@@ -147,13 +167,13 @@ Validation should fail when meaningful provider and consumer relationships lack 
 
 ## Gates
 
-Gates are verification commands attached to work. `workctl gate run <work-id> -- <command> [args...]` executes a command and records the result.
+Gates are verification commands attached to work. `workctl gate run <work-id> -- <command> [args...]` executes a command and records the result. The work ID must exist before the command runs.
 
 A gate record includes the command, exit code, status, and captured output or log reference. Required gates must pass before work completion.
 
 ## Validation
 
-`workctl validate` checks state and graph invariants, including dependencies, blockers, referenced context and target paths, contract references, integration coverage, required scope and plan approvals, duplicate identifiers, invalid statuses, and dependency cycles.
+`workctl validate` checks state and graph invariants, including dependencies, typed blockers, repo-local path fields, gate work references, allowed write set conflicts, contract references, integration coverage, required scope and plan approvals, duplicate identifiers, invalid statuses, and dependency cycles.
 
 Agents should run validation before submitting or completing meaningful work. If validation fails, fix the issue through normal commands or create a structured question when human direction is required.
 

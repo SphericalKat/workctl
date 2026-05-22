@@ -24,13 +24,13 @@ func Create(root string, approval state.Approval) error {
 	if approval.ID == "" {
 		approval.ID = generatedID("approval")
 	}
+	if len(approval.Options) == 0 {
+		approval.Options = []string{"approve", "reject"}
+	}
 	approval.Status = "pending"
 	st.Approvals = append(st.Approvals, approval)
 	now := time.Now().UTC().Format(time.RFC3339)
-	if err := s.SaveState(st); err != nil {
-		return err
-	}
-	return s.AppendEvent(state.Event{
+	if err := s.AppendEvent(state.Event{
 		ID:        "evt-approval-created-" + approval.ID,
 		Type:      "approval.created",
 		Actor:     "workctl",
@@ -39,7 +39,10 @@ func Create(root string, approval state.Approval) error {
 			"approval_id": approval.ID,
 			"type":        approval.Type,
 		},
-	})
+	}); err != nil {
+		return err
+	}
+	return s.SaveState(st)
 }
 
 func List(root string) ([]state.Approval, error) {
@@ -76,6 +79,9 @@ func Answer(root string, id string, choice string) error {
 		if st.Approvals[i].Type == "scope_approval" && choice == "approve" {
 			st.Intake.Status = "scope_approved"
 		}
+		if st.Approvals[i].Type == "plan_approval" && choice == "approve" {
+			st.Intake.Status = "plan_approved"
+		}
 		found = true
 		break
 	}
@@ -84,10 +90,7 @@ func Answer(root string, id string, choice string) error {
 	}
 
 	now := time.Now().UTC().Format(time.RFC3339)
-	if err := s.SaveState(st); err != nil {
-		return err
-	}
-	return s.AppendEvent(state.Event{
+	if err := s.AppendEvent(state.Event{
 		ID:        "evt-approval-answered-" + id,
 		Type:      "approval.answered",
 		Actor:     "workctl",
@@ -96,7 +99,10 @@ func Answer(root string, id string, choice string) error {
 			"approval_id": id,
 			"choice":      choice,
 		},
-	})
+	}); err != nil {
+		return err
+	}
+	return s.SaveState(st)
 }
 
 func contains(values []string, needle string) bool {

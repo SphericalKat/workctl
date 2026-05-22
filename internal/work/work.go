@@ -23,6 +23,91 @@ func Create(root string, item state.WorkItem) error {
 	})
 }
 
+type UpdateInput struct {
+	Status          *string
+	Title           *string
+	Kind            *string
+	Role            *string
+	DependsOn       *[]string
+	BlockedBy       *[]string
+	ContextFiles    *[]string
+	TargetFiles     *[]string
+	TestFiles       *[]string
+	AllowedWriteSet *[]string
+	Gates           *[]string
+	Consumes        *[]string
+	Publishes       *[]string
+	ClaimTTLSeconds *int
+}
+
+func Update(root string, id string, in UpdateInput) error {
+	if id == "" {
+		return fmt.Errorf("work id is required")
+	}
+	return mutate(root, id, "work.updated", func(st *state.State, now string) error {
+		i := findWorkIndex(*st, id)
+		if i < 0 {
+			return fmt.Errorf("work item %q not found", id)
+		}
+		if in.Status != nil {
+			status := state.WorkStatus(*in.Status)
+			if !validStatus(status) {
+				return fmt.Errorf("invalid work status %q", status)
+			}
+			st.Work[i].Status = status
+		}
+		if in.Title != nil {
+			st.Work[i].Title = *in.Title
+		}
+		if in.Kind != nil {
+			kind := state.WorkKind(*in.Kind)
+			if !validKind(kind) {
+				return fmt.Errorf("invalid work kind %q", kind)
+			}
+			st.Work[i].Kind = kind
+		}
+		if in.Role != nil {
+			role := state.Role(*in.Role)
+			if !validRole(role) {
+				return fmt.Errorf("invalid work role %q", role)
+			}
+			st.Work[i].Role = role
+		}
+		if in.DependsOn != nil {
+			st.Work[i].DependsOn = *in.DependsOn
+		}
+		if in.BlockedBy != nil {
+			st.Work[i].BlockedBy = *in.BlockedBy
+		}
+		if in.ContextFiles != nil {
+			st.Work[i].ContextFiles = *in.ContextFiles
+		}
+		if in.TargetFiles != nil {
+			st.Work[i].TargetFiles = *in.TargetFiles
+		}
+		if in.TestFiles != nil {
+			st.Work[i].TestFiles = *in.TestFiles
+		}
+		if in.AllowedWriteSet != nil {
+			st.Work[i].AllowedWriteSet = *in.AllowedWriteSet
+		}
+		if in.Gates != nil {
+			st.Work[i].Gates = *in.Gates
+		}
+		if in.Consumes != nil {
+			st.Work[i].Consumes = *in.Consumes
+		}
+		if in.Publishes != nil {
+			st.Work[i].Publishes = *in.Publishes
+		}
+		if in.ClaimTTLSeconds != nil {
+			st.Work[i].ClaimTTLSeconds = *in.ClaimTTLSeconds
+		}
+		st.Work[i].UpdatedAt = now
+		return nil
+	})
+}
+
 func Next(root string, role state.Role) ([]state.WorkItem, error) {
 	st, err := store.New(root).LoadState()
 	if err != nil {
@@ -137,10 +222,7 @@ func mutate(root string, workID string, eventType string, fn func(*state.State, 
 	if err := fn(&st, now); err != nil {
 		return err
 	}
-	if err := s.SaveState(st); err != nil {
-		return err
-	}
-	return s.AppendEvent(state.Event{
+	if err := s.AppendEvent(state.Event{
 		ID:        fmt.Sprintf("evt-%s-%s-%d", eventType, workID, time.Now().UTC().UnixNano()),
 		Type:      eventType,
 		Actor:     "workctl",
@@ -149,7 +231,10 @@ func mutate(root string, workID string, eventType string, fn func(*state.State, 
 		Payload: map[string]any{
 			"work_id": workID,
 		},
-	})
+	}); err != nil {
+		return err
+	}
+	return s.SaveState(st)
 }
 
 func validateWorkItem(item state.WorkItem) error {

@@ -42,6 +42,33 @@ func TestApprovalAnswerRecordsApprovalChoice(t *testing.T) {
 	}
 }
 
+func TestApprovalAnswerRejectsChoicesOutsideOptions(t *testing.T) {
+	root := testutil.TempRepo(t)
+	if err := initx.Run(root, initx.Options{}); err != nil {
+		t.Fatalf("init: %v", err)
+	}
+	if err := Create(root, state.Approval{
+		ID:      "a1",
+		Type:    "plan_approval",
+		Title:   "Approve plan",
+		Options: []string{"approve", "revise"},
+	}); err != nil {
+		t.Fatalf("Create() error = %v", err)
+	}
+
+	if err := Answer(root, "a1", "approved"); err == nil {
+		t.Fatal("Answer() error = nil, want invalid choice error")
+	}
+
+	st, err := store.New(root).LoadState()
+	if err != nil {
+		t.Fatalf("LoadState() error = %v", err)
+	}
+	if st.Approvals[0].Status != "pending" || st.Approvals[0].Answer != "" {
+		t.Fatalf("approval changed after invalid answer: %+v", st.Approvals[0])
+	}
+}
+
 func TestApprovalAnswerApprovesScopeIntake(t *testing.T) {
 	root := testutil.TempRepo(t)
 	if err := initx.Run(root, initx.Options{}); err != nil {

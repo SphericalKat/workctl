@@ -13,9 +13,13 @@ import (
 const (
 	statusQuestioning   = "questioning"
 	statusScopeApproved = "scope_approved"
+	statusPlanApproved  = "plan_approved"
 	scopeApprovalID     = "scope-approval"
 	scopeApprovalType   = "scope_approval"
+	planApprovalID      = "plan-approval"
+	planApprovalType    = "plan_approval"
 	scopePath           = ".workctl/artifacts/scope.md"
+	planPath            = ".workctl/artifacts/plan.md"
 )
 
 func Start(root string, seed string) error {
@@ -38,10 +42,7 @@ func Start(root string, seed string) error {
 		Status:    statusQuestioning,
 		StartedAt: now,
 	}
-	if err := s.SaveState(st); err != nil {
-		return err
-	}
-	return s.AppendEvent(state.Event{
+	if err := s.AppendEvent(state.Event{
 		ID:        "evt-intake-started",
 		Type:      "intake.started",
 		Actor:     "workctl",
@@ -49,7 +50,10 @@ func Start(root string, seed string) error {
 		Payload: map[string]any{
 			"seed": seed,
 		},
-	})
+	}); err != nil {
+		return err
+	}
+	return s.SaveState(st)
 }
 
 func Status(root string) (state.Intake, error) {
@@ -80,10 +84,7 @@ func DraftScope(root string, body string) (string, error) {
 	st.Intake.ScopePath = scopePath
 	upsertScopeApproval(&st)
 	now := time.Now().UTC().Format(time.RFC3339)
-	if err := s.SaveState(st); err != nil {
-		return "", err
-	}
-	return scopePath, s.AppendEvent(state.Event{
+	if err := s.AppendEvent(state.Event{
 		ID:        "evt-scope-drafted",
 		Type:      "scope.drafted",
 		Actor:     "workctl",
@@ -91,7 +92,10 @@ func DraftScope(root string, body string) (string, error) {
 		Payload: map[string]any{
 			"path": scopePath,
 		},
-	})
+	}); err != nil {
+		return "", err
+	}
+	return scopePath, s.SaveState(st)
 }
 
 func ApproveScope(root string) error {
@@ -121,15 +125,87 @@ func ApproveScope(root string) error {
 	}
 	st.Intake.Status = statusScopeApproved
 	now := time.Now().UTC().Format(time.RFC3339)
-	if err := s.SaveState(st); err != nil {
-		return err
-	}
-	return s.AppendEvent(state.Event{
+	if err := s.AppendEvent(state.Event{
 		ID:        "evt-scope-approved",
 		Type:      "scope.approved",
 		Actor:     "workctl",
 		CreatedAt: now,
-	})
+	}); err != nil {
+		return err
+	}
+	return s.SaveState(st)
+}
+
+func DraftPlan(root string, body string) (string, error) {
+	s := store.New(root)
+	lock, err := s.TryLock()
+	if err != nil {
+		return "", err
+	}
+	defer lock.Close()
+
+	st, err := s.LoadState()
+	if err != nil {
+		return "", err
+	}
+
+	if err := os.WriteFile(filepath.Join(root, planPath), []byte(body), 0644); err != nil {
+		return "", fmt.Errorf("writing plan: %w", err)
+	}
+
+	st.Intake.PlanPath = planPath
+	upsertPlanApproval(&st)
+	now := time.Now().UTC().Format(time.RFC3339)
+	if err := s.AppendEvent(state.Event{
+		ID:        "evt-plan-drafted",
+		Type:      "plan.drafted",
+		Actor:     "workctl",
+		CreatedAt: now,
+		Payload: map[string]any{
+			"path": planPath,
+		},
+	}); err != nil {
+		return "", err
+	}
+	return planPath, s.SaveState(st)
+}
+
+func ApprovePlan(root string) error {
+	s := store.New(root)
+	lock, err := s.TryLock()
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
+
+	st, err := s.LoadState()
+	if err != nil {
+		return err
+	}
+
+	found := false
+	for i := range st.Approvals {
+		if st.Approvals[i].Type == planApprovalType {
+			st.Approvals[i].Status = "answered"
+			st.Approvals[i].Answer = "approve"
+			found = true
+			break
+		}
+	}
+	if !found {
+		return fmt.Errorf("plan approval not found")
+	}
+	st.Intake.Status = statusPlanApproved
+	now := time.Now().UTC().Format(time.RFC3339)
+	if err := s.AppendEvent(state.Event{
+		ID:        "evt-plan-approved",
+		Type:      "plan.approved",
+		Actor:     "workctl",
+		CreatedAt: now,
+	}); err != nil {
+		return err
+	}
+	return s.SaveState(st)
 }
 
 func upsertScopeApproval(st *state.State) {
@@ -148,5 +224,24 @@ func upsertScopeApproval(st *state.State) {
 		Title:    "Approve scope",
 		Artifact: scopePath,
 		Options:  []string{"approve", "reject"},
+	})
+}
+
+func upsertPlanApproval(st *state.State) {
+	for i := range st.Approvals {
+		if st.Approvals[i].Type == planApprovalType {
+			st.Approvals[i].Status = "pending"
+			st.Approvals[i].Artifact = planPath
+			st.Approvals[i].Options = []string{"approve", "revise"}
+			return
+		}
+	}
+	st.Approvals = append(st.Approvals, state.Approval{
+		ID:       planApprovalID,
+		Type:     planApprovalType,
+		Status:   "pending",
+		Title:    "Approve plan",
+		Artifact: planPath,
+		Options:  []string{"approve", "revise"},
 	})
 }

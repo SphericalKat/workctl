@@ -1,6 +1,7 @@
 package work
 
 import (
+	"os"
 	"strings"
 	"testing"
 
@@ -37,6 +38,63 @@ func TestCreateWorkItemPersistsPendingWork(t *testing.T) {
 	}
 	if item.CreatedAt == "" || item.UpdatedAt == "" {
 		t.Fatalf("expected timestamps to be set, got CreatedAt=%q UpdatedAt=%q", item.CreatedAt, item.UpdatedAt)
+	}
+}
+
+func TestUpdateWorkItemReplacesPlannerFields(t *testing.T) {
+	root := initializedRepo(t)
+	if err := Create(root, state.WorkItem{
+		ID:              "W001",
+		Kind:            state.WorkImplementation,
+		Role:            state.RoleWorker,
+		Status:          state.WorkPending,
+		Title:           "Implement initial work",
+		DependsOn:       []string{"OLD"},
+		ContextFiles:    []string{"old.md"},
+		AllowedWriteSet: []string{"old.go"},
+	}); err != nil {
+		t.Fatalf("Create() error = %v", err)
+	}
+
+	err := Update(root, "W001", UpdateInput{
+		Status:          stringPtr(string(state.WorkReady)),
+		Title:           stringPtr("Implement updated work"),
+		Kind:            stringPtr(string(state.WorkIntegration)),
+		Role:            stringPtr(string(state.RoleReviewer)),
+		DependsOn:       listPtr([]string{"W000", "W099"}),
+		ContextFiles:    listPtr([]string{"docs/spec.md"}),
+		AllowedWriteSet: listPtr([]string{"internal/work/work.go"}),
+		Gates:           listPtr([]string{"go test ./internal/work"}),
+		Consumes:        listPtr([]string{"api:v1"}),
+		Publishes:       listPtr([]string{"api:v2"}),
+		ClaimTTLSeconds: intPtr(120),
+	})
+
+	if err != nil {
+		t.Fatalf("Update() error = %v", err)
+	}
+	st, err := store.New(root).LoadState()
+	if err != nil {
+		t.Fatalf("LoadState() error = %v", err)
+	}
+	item := findWork(t, st, "W001")
+	if item.Status != state.WorkReady || item.Title != "Implement updated work" || item.Kind != state.WorkIntegration || item.Role != state.RoleReviewer {
+		t.Fatalf("updated scalar fields = %+v", item)
+	}
+	if strings.Join(item.DependsOn, ",") != "W000,W099" {
+		t.Fatalf("DependsOn = %#v, want W000,W099", item.DependsOn)
+	}
+	if strings.Join(item.ContextFiles, ",") != "docs/spec.md" {
+		t.Fatalf("ContextFiles = %#v, want docs/spec.md", item.ContextFiles)
+	}
+	if strings.Join(item.AllowedWriteSet, ",") != "internal/work/work.go" {
+		t.Fatalf("AllowedWriteSet = %#v, want internal/work/work.go", item.AllowedWriteSet)
+	}
+	if strings.Join(item.Gates, ",") != "go test ./internal/work" || strings.Join(item.Consumes, ",") != "api:v1" || strings.Join(item.Publishes, ",") != "api:v2" {
+		t.Fatalf("updated contract fields = gates=%#v consumes=%#v publishes=%#v", item.Gates, item.Consumes, item.Publishes)
+	}
+	if item.ClaimTTLSeconds != 120 {
+		t.Fatalf("ClaimTTLSeconds = %d, want 120", item.ClaimTTLSeconds)
 	}
 }
 
@@ -92,6 +150,39 @@ func TestClaimOnlyClaimsReadyWork(t *testing.T) {
 	pending := findWork(t, st, "W002")
 	if pending.Status != state.WorkPending || pending.ClaimedBy != "" {
 		t.Fatalf("pending item changed unexpectedly: %+v", pending)
+	}
+}
+
+func TestClaimDoesNotSaveStateWhenEventAppendFails(t *testing.T) {
+	root := initializedRepo(t)
+	writeState(t, root, func(st *state.State) {
+		st.Work = []state.WorkItem{
+			{ID: "W001", Kind: state.WorkImplementation, Role: state.RoleWorker, Status: state.WorkReady, Title: "Ready worker"},
+		}
+	})
+	s := store.New(root)
+	if err := os.Remove(s.EventsPath()); err != nil {
+		t.Fatalf("Remove(events) error = %v", err)
+	}
+	if err := os.Mkdir(s.EventsPath(), 0755); err != nil {
+		t.Fatalf("Mkdir(events path) error = %v", err)
+	}
+
+	err := Claim(root, "W001", "codex-worker-1")
+
+	if err == nil {
+		t.Fatal("Claim() error = nil, want event append error")
+	}
+	st, err := s.LoadState()
+	if err != nil {
+		t.Fatalf("LoadState() error = %v", err)
+	}
+	item := findWork(t, st, "W001")
+	if item.Status != state.WorkReady {
+		t.Fatalf("status = %q, want unchanged %q", item.Status, state.WorkReady)
+	}
+	if item.ClaimedBy != "" || item.ClaimedAt != "" {
+		t.Fatalf("claim fields changed unexpectedly: %+v", item)
 	}
 }
 
@@ -307,4 +398,16 @@ func hasEvent(events []state.Event, eventType string, workID string) bool {
 		}
 	}
 	return false
+}
+
+func stringPtr(value string) *string {
+	return &value
+}
+
+func listPtr(value []string) *[]string {
+	return &value
+}
+
+func intPtr(value int) *int {
+	return &value
 }

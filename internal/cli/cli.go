@@ -5,6 +5,9 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strconv"
+	"strings"
+	"time"
 
 	"github.com/sphericalkat/workctl/internal/approval"
 	"github.com/sphericalkat/workctl/internal/contextpack"
@@ -250,10 +253,12 @@ func runAgentPrompt(cfg Config, args []string) int {
 
 func runContract(cfg Config, args []string) int {
 	if len(args) == 0 {
-		_, _ = fmt.Fprintln(cfg.Stderr, "workctl contract: expected subcommand list, impact, or changed")
+		_, _ = fmt.Fprintln(cfg.Stderr, "workctl contract: expected subcommand create, list, impact, or changed")
 		return 2
 	}
 	switch args[0] {
+	case "create":
+		return runContractCreate(cfg, args[1:])
 	case "list":
 		return runContractList(cfg, args[1:])
 	case "impact":
@@ -264,6 +269,58 @@ func runContract(cfg Config, args []string) int {
 		_, _ = fmt.Fprintf(cfg.Stderr, "workctl contract: unknown subcommand %q\n", args[0])
 		return 2
 	}
+}
+
+func runContractCreate(cfg Config, args []string) int {
+	fs := flag.NewFlagSet("contract create", flag.ContinueOnError)
+	fs.SetOutput(cfg.Stderr)
+	id := fs.String("id", "", "")
+	provider := fs.String("provider", "", "")
+	summary := fs.String("summary", "", "")
+	verification := fs.String("verification", "", "")
+	var consumers, invariants, examples, openRisks listFlag
+	fs.Var(&consumers, "consumer", "")
+	fs.Var(&consumers, "consumers", "")
+	fs.Var(&invariants, "invariant", "")
+	fs.Var(&invariants, "invariants", "")
+	fs.Var(&examples, "example", "")
+	fs.Var(&examples, "examples", "")
+	fs.Var(&openRisks, "open-risk", "")
+	fs.Var(&openRisks, "open-risks", "")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	if rejectUnexpectedArgs(cfg, "workctl contract create", fs.Args()) {
+		return 2
+	}
+	if *id == "" {
+		_, _ = fmt.Fprintln(cfg.Stderr, "workctl contract create: --id is required")
+		return 2
+	}
+	if *provider == "" {
+		_, _ = fmt.Fprintln(cfg.Stderr, "workctl contract create: --provider is required")
+		return 2
+	}
+	if *summary == "" {
+		_, _ = fmt.Fprintln(cfg.Stderr, "workctl contract create: --summary is required")
+		return 2
+	}
+
+	if err := contract.Create(rootFromConfig(cfg), state.Contract{
+		ID:           *id,
+		Provider:     *provider,
+		Consumers:    consumers.Values(),
+		Summary:      *summary,
+		Invariants:   invariants.Values(),
+		Examples:     examples.Values(),
+		Verification: *verification,
+		OpenRisks:    openRisks.Values(),
+	}); err != nil {
+		_, _ = fmt.Fprintf(cfg.Stderr, "workctl contract create: %v\n", err)
+		return 1
+	}
+	writeLine(cfg.Stdout, "Created contract %s", *id)
+	return 0
 }
 
 func runContractList(cfg Config, args []string) int {
@@ -359,12 +416,14 @@ func runContractChanged(cfg Config, args []string) int {
 
 func runWork(cfg Config, args []string) int {
 	if len(args) == 0 {
-		_, _ = fmt.Fprintln(cfg.Stderr, "workctl work: expected subcommand create, next, claim, context, submit, or complete")
+		_, _ = fmt.Fprintln(cfg.Stderr, "workctl work: expected subcommand create, update, next, claim, context, submit, or complete")
 		return 2
 	}
 	switch args[0] {
 	case "create":
 		return runWorkCreate(cfg, args[1:])
+	case "update":
+		return runWorkUpdate(cfg, args[1:])
 	case "next":
 		return runWorkNext(cfg, args[1:])
 	case "claim":
@@ -388,6 +447,18 @@ func runWorkCreate(cfg Config, args []string) int {
 	kind := fs.String("kind", "", "")
 	role := fs.String("role", "", "")
 	title := fs.String("title", "", "")
+	status := fs.String("status", string(state.WorkPending), "")
+	claimTTL := fs.Int("claim-ttl", 0, "")
+	var dependsOn, blockedBy, contextFiles, targetFiles, testFiles, allowedWrite, gates, consumes, publishes listFlag
+	fs.Var(&dependsOn, "depends-on", "")
+	fs.Var(&blockedBy, "blocked-by", "")
+	fs.Var(&contextFiles, "context-file", "")
+	fs.Var(&targetFiles, "target-file", "")
+	fs.Var(&testFiles, "test-file", "")
+	fs.Var(&allowedWrite, "allowed-write", "")
+	fs.Var(&gates, "gate", "")
+	fs.Var(&consumes, "consumes", "")
+	fs.Var(&publishes, "publishes", "")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
@@ -411,16 +482,80 @@ func runWorkCreate(cfg Config, args []string) int {
 		return 2
 	}
 	if err := work.Create(rootFromConfig(cfg), state.WorkItem{
-		ID:     *id,
-		Kind:   state.WorkKind(*kind),
-		Role:   state.Role(*role),
-		Status: state.WorkPending,
-		Title:  *title,
+		ID:              *id,
+		Kind:            state.WorkKind(*kind),
+		Role:            state.Role(*role),
+		Status:          state.WorkStatus(*status),
+		Title:           *title,
+		DependsOn:       dependsOn.Values(),
+		BlockedBy:       blockedBy.Values(),
+		ContextFiles:    contextFiles.Values(),
+		TargetFiles:     targetFiles.Values(),
+		TestFiles:       testFiles.Values(),
+		AllowedWriteSet: allowedWrite.Values(),
+		Gates:           gates.Values(),
+		Consumes:        consumes.Values(),
+		Publishes:       publishes.Values(),
+		ClaimTTLSeconds: *claimTTL,
 	}); err != nil {
 		_, _ = fmt.Fprintf(cfg.Stderr, "workctl work create: %v\n", err)
 		return 1
 	}
 	writeLine(cfg.Stdout, "Created work %s", *id)
+	return 0
+}
+
+func runWorkUpdate(cfg Config, args []string) int {
+	if len(args) == 0 {
+		_, _ = fmt.Fprintln(cfg.Stderr, "workctl work update: id is required")
+		return 2
+	}
+	id := args[0]
+	fs := flag.NewFlagSet("work update", flag.ContinueOnError)
+	fs.SetOutput(cfg.Stderr)
+	status := optionalStringFlag(fs, "status")
+	title := optionalStringFlag(fs, "title")
+	kind := optionalStringFlag(fs, "kind")
+	role := optionalStringFlag(fs, "role")
+	claimTTL := optionalIntFlag(fs, "claim-ttl")
+	var dependsOn, blockedBy, contextFiles, targetFiles, testFiles, allowedWrite, gates, consumes, publishes listFlag
+	fs.Var(&dependsOn, "depends-on", "")
+	fs.Var(&blockedBy, "blocked-by", "")
+	fs.Var(&contextFiles, "context-file", "")
+	fs.Var(&targetFiles, "target-file", "")
+	fs.Var(&testFiles, "test-file", "")
+	fs.Var(&allowedWrite, "allowed-write", "")
+	fs.Var(&gates, "gate", "")
+	fs.Var(&consumes, "consumes", "")
+	fs.Var(&publishes, "publishes", "")
+	if err := fs.Parse(args[1:]); err != nil {
+		return 2
+	}
+	if rejectUnexpectedArgs(cfg, "workctl work update", fs.Args()) {
+		return 2
+	}
+
+	input := work.UpdateInput{
+		Status:          status.Value(),
+		Title:           title.Value(),
+		Kind:            kind.Value(),
+		Role:            role.Value(),
+		DependsOn:       dependsOn.ValuePtr(),
+		BlockedBy:       blockedBy.ValuePtr(),
+		ContextFiles:    contextFiles.ValuePtr(),
+		TargetFiles:     targetFiles.ValuePtr(),
+		TestFiles:       testFiles.ValuePtr(),
+		AllowedWriteSet: allowedWrite.ValuePtr(),
+		Gates:           gates.ValuePtr(),
+		Consumes:        consumes.ValuePtr(),
+		Publishes:       publishes.ValuePtr(),
+		ClaimTTLSeconds: claimTTL.Value(),
+	}
+	if err := work.Update(rootFromConfig(cfg), id, input); err != nil {
+		_, _ = fmt.Fprintf(cfg.Stderr, "workctl work update: %v\n", err)
+		return 1
+	}
+	writeLine(cfg.Stdout, "Updated work %s", id)
 	return 0
 }
 
@@ -571,7 +706,7 @@ func runWorkComplete(cfg Config, args []string) int {
 
 func runIntake(cfg Config, args []string) int {
 	if len(args) == 0 {
-		_, _ = fmt.Fprintln(cfg.Stderr, "workctl intake: expected subcommand start, status, draft-scope, or approve-scope")
+		_, _ = fmt.Fprintln(cfg.Stderr, "workctl intake: expected subcommand start, status, draft-scope, approve-scope, draft-plan, or approve-plan")
 		return 2
 	}
 	switch args[0] {
@@ -583,6 +718,10 @@ func runIntake(cfg Config, args []string) int {
 		return runIntakeDraftScope(cfg, args[1:])
 	case "approve-scope":
 		return runIntakeApproveScope(cfg, args[1:])
+	case "draft-plan":
+		return runIntakeDraftPlan(cfg, args[1:])
+	case "approve-plan":
+		return runIntakeApprovePlan(cfg, args[1:])
 	default:
 		_, _ = fmt.Fprintf(cfg.Stderr, "workctl intake: unknown subcommand %q\n", args[0])
 		return 2
@@ -670,6 +809,46 @@ func runIntakeApproveScope(cfg Config, args []string) int {
 		return 1
 	}
 	writeLine(cfg.Stdout, "Approved scope")
+	return 0
+}
+
+func runIntakeDraftPlan(cfg Config, args []string) int {
+	fs := flag.NewFlagSet("intake draft-plan", flag.ContinueOnError)
+	fs.SetOutput(cfg.Stderr)
+	bodyFile := fs.String("body-file", "", "")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	if rejectUnexpectedArgs(cfg, "workctl intake draft-plan", fs.Args()) {
+		return 2
+	}
+	if *bodyFile == "" {
+		_, _ = fmt.Fprintln(cfg.Stderr, "workctl intake draft-plan: --body-file is required")
+		return 2
+	}
+	body, err := os.ReadFile(*bodyFile)
+	if err != nil {
+		_, _ = fmt.Fprintf(cfg.Stderr, "workctl intake draft-plan: %v\n", err)
+		return 1
+	}
+	path, err := intake.DraftPlan(rootFromConfig(cfg), string(body))
+	if err != nil {
+		_, _ = fmt.Fprintf(cfg.Stderr, "workctl intake draft-plan: %v\n", err)
+		return 1
+	}
+	writeLine(cfg.Stdout, "Drafted plan %s", path)
+	return 0
+}
+
+func runIntakeApprovePlan(cfg Config, args []string) int {
+	if rejectUnexpectedArgs(cfg, "workctl intake approve-plan", args) {
+		return 2
+	}
+	if err := intake.ApprovePlan(rootFromConfig(cfg)); err != nil {
+		_, _ = fmt.Fprintf(cfg.Stderr, "workctl intake approve-plan: %v\n", err)
+		return 1
+	}
+	writeLine(cfg.Stdout, "Approved plan")
 	return 0
 }
 
@@ -781,10 +960,12 @@ func runQuestionAnswer(cfg Config, args []string) int {
 
 func runApproval(cfg Config, args []string) int {
 	if len(args) == 0 {
-		_, _ = fmt.Fprintln(cfg.Stderr, "workctl approval: expected subcommand list or answer")
+		_, _ = fmt.Fprintln(cfg.Stderr, "workctl approval: expected subcommand create, list, or answer")
 		return 2
 	}
 	switch args[0] {
+	case "create":
+		return runApprovalCreate(cfg, args[1:])
 	case "list":
 		return runApprovalList(cfg, args[1:])
 	case "answer":
@@ -793,6 +974,50 @@ func runApproval(cfg Config, args []string) int {
 		_, _ = fmt.Fprintf(cfg.Stderr, "workctl approval: unknown subcommand %q\n", args[0])
 		return 2
 	}
+}
+
+func runApprovalCreate(cfg Config, args []string) int {
+	fs := flag.NewFlagSet("approval create", flag.ContinueOnError)
+	fs.SetOutput(cfg.Stderr)
+	id := fs.String("id", "", "")
+	typ := fs.String("type", "", "")
+	title := fs.String("title", "", "")
+	summary := fs.String("summary", "", "")
+	artifact := fs.String("artifact", "", "")
+	var options listFlag
+	fs.Var(&options, "option", "")
+	fs.Var(&options, "options", "")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	if rejectUnexpectedArgs(cfg, "workctl approval create", fs.Args()) {
+		return 2
+	}
+	if *typ == "" {
+		_, _ = fmt.Fprintln(cfg.Stderr, "workctl approval create: --type is required")
+		return 2
+	}
+	if *title == "" {
+		_, _ = fmt.Fprintln(cfg.Stderr, "workctl approval create: --title is required")
+		return 2
+	}
+	if err := approval.Create(rootFromConfig(cfg), state.Approval{
+		ID:       *id,
+		Type:     *typ,
+		Title:    *title,
+		Summary:  *summary,
+		Artifact: *artifact,
+		Options:  options.Values(),
+	}); err != nil {
+		_, _ = fmt.Fprintf(cfg.Stderr, "workctl approval create: %v\n", err)
+		return 1
+	}
+	if *id == "" {
+		writeLine(cfg.Stdout, "Created approval")
+		return 0
+	}
+	writeLine(cfg.Stdout, "Created approval %s", *id)
+	return 0
 }
 
 func runApprovalList(cfg Config, args []string) int {
@@ -872,14 +1097,26 @@ func runStatus(cfg Config, args []string) int {
 }
 
 func runEvent(cfg Config, args []string) int {
-	if len(args) == 0 || args[0] != "list" {
-		_, _ = fmt.Fprintln(cfg.Stderr, "workctl event: expected subcommand list")
+	if len(args) == 0 {
+		_, _ = fmt.Fprintln(cfg.Stderr, "workctl event: expected subcommand add or list")
 		return 2
 	}
+	switch args[0] {
+	case "add":
+		return runEventAdd(cfg, args[1:])
+	case "list":
+		return runEventList(cfg, args[1:])
+	default:
+		_, _ = fmt.Fprintf(cfg.Stderr, "workctl event: unknown subcommand %q\n", args[0])
+		return 2
+	}
+}
+
+func runEventList(cfg Config, args []string) int {
 	fs := flag.NewFlagSet("event list", flag.ContinueOnError)
 	fs.SetOutput(cfg.Stderr)
 	jsonOut := fs.Bool("json", false, "")
-	if err := fs.Parse(args[1:]); err != nil {
+	if err := fs.Parse(args); err != nil {
 		return 2
 	}
 	if rejectUnexpectedArgs(cfg, "workctl event list", fs.Args()) {
@@ -902,6 +1139,86 @@ func runEvent(cfg Config, args []string) int {
 		writeLine(cfg.Stdout, "%s\t%s\t%s", evt.CreatedAt, evt.Type, evt.ID)
 	}
 	return 0
+}
+
+func runEventAdd(cfg Config, args []string) int {
+	fs := flag.NewFlagSet("event add", flag.ContinueOnError)
+	fs.SetOutput(cfg.Stderr)
+	eventType := fs.String("type", "", "")
+	summary := fs.String("summary", "", "")
+	workID := fs.String("work", "", "")
+	jsonOut := fs.Bool("json", false, "")
+	payloadFlags := stringList{}
+	fs.Var(&payloadFlags, "payload", "")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	if rejectUnexpectedArgs(cfg, "workctl event add", fs.Args()) {
+		return 2
+	}
+	if *eventType == "" {
+		_, _ = fmt.Fprintln(cfg.Stderr, "workctl event add: --type is required")
+		return 2
+	}
+	if *summary == "" && len(payloadFlags) == 0 {
+		_, _ = fmt.Fprintln(cfg.Stderr, "workctl event add: --summary or --payload is required")
+		return 2
+	}
+
+	payload, err := parsePayload(payloadFlags)
+	if err != nil {
+		_, _ = fmt.Fprintf(cfg.Stderr, "workctl event add: %v\n", err)
+		return 2
+	}
+	if *summary != "" {
+		payload["summary"] = *summary
+	}
+
+	now := time.Now().UTC()
+	evt := state.Event{
+		ID:        fmt.Sprintf("evt-%d", now.UnixNano()),
+		Type:      *eventType,
+		Actor:     "workctl",
+		WorkID:    *workID,
+		CreatedAt: now.Format(time.RFC3339),
+		Payload:   payload,
+	}
+	if err := store.New(rootFromConfig(cfg)).AppendEvent(evt); err != nil {
+		_, _ = fmt.Fprintf(cfg.Stderr, "workctl event add: %v\n", err)
+		return 1
+	}
+	if *jsonOut {
+		if err := writeJSON(cfg.Stdout, evt); err != nil {
+			_, _ = fmt.Fprintf(cfg.Stderr, "workctl event add: %v\n", err)
+			return 1
+		}
+		return 0
+	}
+	writeLine(cfg.Stdout, "Added event %s", evt.ID)
+	return 0
+}
+
+type stringList []string
+
+func (l *stringList) String() string {
+	return strings.Join(*l, ",")
+}
+
+func (l *stringList) Set(value string) error {
+	*l = append(*l, value)
+	return nil
+}
+
+func parsePayload(values []string) (map[string]any, error) {
+	payload := make(map[string]any, len(values)+1)
+	for _, value := range values {
+		key, val, ok := strings.Cut(value, "=")
+		if !ok || key == "" {
+			return nil, fmt.Errorf("--payload must be key=value")
+		}
+		payload[key] = val
+	}
+	return payload, nil
 }
 
 func runDecision(cfg Config, args []string) int {
@@ -996,6 +1313,106 @@ func rejectUnexpectedArgs(cfg Config, command string, args []string) bool {
 	return true
 }
 
+type listFlag struct {
+	values []string
+	set    bool
+}
+
+func (f *listFlag) Set(value string) error {
+	f.set = true
+	for _, part := range strings.Split(value, ",") {
+		part = strings.TrimSpace(part)
+		if part != "" {
+			f.values = append(f.values, part)
+		}
+	}
+	return nil
+}
+
+func (f *listFlag) String() string {
+	return strings.Join(f.values, ",")
+}
+
+func (f *listFlag) Values() []string {
+	if len(f.values) == 0 {
+		return nil
+	}
+	return append([]string(nil), f.values...)
+}
+
+func (f *listFlag) ValuePtr() *[]string {
+	if !f.set {
+		return nil
+	}
+	values := f.Values()
+	if values == nil {
+		values = []string{}
+	}
+	return &values
+}
+
+type optionalString struct {
+	value string
+	set   bool
+}
+
+func optionalStringFlag(fs *flag.FlagSet, name string) *optionalString {
+	value := &optionalString{}
+	fs.Var(value, name, "")
+	return value
+}
+
+func (v *optionalString) Set(value string) error {
+	v.value = value
+	v.set = true
+	return nil
+}
+
+func (v *optionalString) String() string {
+	return v.value
+}
+
+func (v *optionalString) Value() *string {
+	if !v.set {
+		return nil
+	}
+	value := v.value
+	return &value
+}
+
+type optionalInt struct {
+	value int
+	set   bool
+}
+
+func optionalIntFlag(fs *flag.FlagSet, name string) *optionalInt {
+	value := &optionalInt{}
+	fs.Var(value, name, "")
+	return value
+}
+
+func (v *optionalInt) Set(value string) error {
+	parsed, err := strconv.Atoi(value)
+	if err != nil {
+		return err
+	}
+	v.value = parsed
+	v.set = true
+	return nil
+}
+
+func (v *optionalInt) String() string {
+	return strconv.Itoa(v.value)
+}
+
+func (v *optionalInt) Value() *int {
+	if !v.set {
+		return nil
+	}
+	value := v.value
+	return &value
+}
+
 func printHelp(w io.Writer) {
 	writeLine(w, "workctl coordinates harness-managed agents with repo-local state.")
 	writeLine(w, "")
@@ -1003,13 +1420,18 @@ func printHelp(w io.Writer) {
 	writeLine(w, "  init")
 	writeLine(w, "  status")
 	writeLine(w, "  intake")
+	writeLine(w, "    start, status, draft-scope, approve-scope, draft-plan, approve-plan")
 	writeLine(w, "  agent")
 	writeLine(w, "  approval")
+	writeLine(w, "    create, list, answer")
 	writeLine(w, "  question")
 	writeLine(w, "  decision")
 	writeLine(w, "  work")
+	writeLine(w, "    create, update, next, claim, context, submit, complete")
 	writeLine(w, "  contract")
-	writeLine(w, "  event")
+	writeLine(w, "    create, list, impact, changed")
+	writeLine(w, "  event add")
+	writeLine(w, "  event list")
 	writeLine(w, "  gate")
 	writeLine(w, "  validate")
 	writeLine(w, "  reconcile")
