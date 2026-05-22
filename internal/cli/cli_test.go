@@ -572,6 +572,95 @@ func TestRunWorkUpdateRejectsDoneStatus(t *testing.T) {
 	}
 }
 
+func TestRunWorkUpdateCannotClearBlockerAndSubmit(t *testing.T) {
+	root := testutil.TempRepo(t)
+	if err := initx.Run(root, initx.Options{}); err != nil {
+		t.Fatalf("init: %v", err)
+	}
+	writeCLIState(t, root, func(st *state.State) {
+		st.Questions = []state.Question{
+			{ID: "q-1", WorkID: "W001", Status: "pending"},
+		}
+		st.Work = []state.WorkItem{
+			{ID: "W001", Kind: state.WorkImplementation, Role: state.RoleWorker, Status: state.WorkBlockedOnQuestion, Title: "Blocked", BlockedBy: []string{"question:q-1"}},
+		}
+	})
+
+	code, stderr := runCLI(root, "work", "update", "W001", "--status", "implementing", "--blocked-by", "")
+
+	if code != 1 {
+		t.Fatalf("work update code = %d, want 1; stderr = %q", code, stderr)
+	}
+	if !strings.Contains(stderr, "unresolved blockers") {
+		t.Fatalf("stderr missing unresolved blocker error: %q", stderr)
+	}
+	code, stderr = runCLI(root, "work", "submit", "W001", "--evidence-type", "note", "--summary", "done")
+	if code != 1 {
+		t.Fatalf("work submit code = %d, want 1; stderr = %q", code, stderr)
+	}
+}
+
+func TestRunWorkUpdateCannotClearGateAfterSubmit(t *testing.T) {
+	root := testutil.TempRepo(t)
+	if err := initx.Run(root, initx.Options{}); err != nil {
+		t.Fatalf("init: %v", err)
+	}
+	writeCLIState(t, root, func(st *state.State) {
+		st.Work = []state.WorkItem{
+			{
+				ID:       "W001",
+				Kind:     state.WorkImplementation,
+				Role:     state.RoleWorker,
+				Status:   state.WorkNeedsReview,
+				Title:    "Submitted",
+				Gates:    []string{"go test ./internal/cli"},
+				Evidence: []state.Evidence{{Type: "note", Summary: "Submitted"}},
+			},
+		}
+	})
+
+	code, stderr := runCLI(root, "work", "update", "W001", "--gate", "")
+
+	if code != 1 {
+		t.Fatalf("work update code = %d, want 1; stderr = %q", code, stderr)
+	}
+	if !strings.Contains(stderr, "gates") {
+		t.Fatalf("stderr missing gates error: %q", stderr)
+	}
+	code, stderr = runCLI(root, "work", "complete", "W001")
+	if code != 1 {
+		t.Fatalf("work complete code = %d, want 1; stderr = %q", code, stderr)
+	}
+	if !strings.Contains(stderr, "requires latest passing gate") {
+		t.Fatalf("stderr missing gate completion error: %q", stderr)
+	}
+}
+
+func TestRunWorkNextSkipsUnsafeTargetFile(t *testing.T) {
+	root := testutil.TempRepo(t)
+	if err := initx.Run(root, initx.Options{}); err != nil {
+		t.Fatalf("init: %v", err)
+	}
+	writeCLIState(t, root, func(st *state.State) {
+		st.Work = []state.WorkItem{
+			{ID: "W001", Kind: state.WorkImplementation, Role: state.RoleWorker, Status: state.WorkReady, Title: "Unsafe", TargetFiles: []string{"../outside"}},
+			{ID: "W002", Kind: state.WorkImplementation, Role: state.RoleWorker, Status: state.WorkReady, Title: "Safe", TargetFiles: []string{"internal/cli/cli.go"}},
+		}
+	})
+
+	code, stderr, stdout := runCLIWithOutput(root, "work", "next", "--role", "worker", "--json")
+
+	if code != 0 {
+		t.Fatalf("work next code = %d, want 0; stderr = %q", code, stderr)
+	}
+	if strings.Contains(stdout, "W001") {
+		t.Fatalf("work next returned unsafe item: %q", stdout)
+	}
+	if !strings.Contains(stdout, "W002") {
+		t.Fatalf("work next did not return safe item: %q", stdout)
+	}
+}
+
 func TestRunWorkRejectsUnknownSubcommand(t *testing.T) {
 	root := testutil.TempRepo(t)
 	if err := initx.Run(root, initx.Options{}); err != nil {
@@ -765,6 +854,27 @@ func TestRunApprovalCreateAndAnswerValidatesExactOptions(t *testing.T) {
 	}
 	if code, stderr := runCLI(root, "approval", "answer", "plan-approval", "approve"); code != 0 {
 		t.Fatalf("approval answer code = %d, want 0; stderr = %q", code, stderr)
+	}
+}
+
+func TestRunQuestionAnswerRejectsAnswerOutsideOptions(t *testing.T) {
+	root := testutil.TempRepo(t)
+	if err := initx.Run(root, initx.Options{}); err != nil {
+		t.Fatalf("init: %v", err)
+	}
+	writeCLIState(t, root, func(st *state.State) {
+		st.Questions = []state.Question{
+			{ID: "q-1", Kind: "clarification", Status: "pending", Prompt: "Choose", Options: []string{"left", "right"}},
+		}
+	})
+
+	code, stderr := runCLI(root, "question", "answer", "q-1", "--answer", "middle")
+
+	if code != 1 {
+		t.Fatalf("question answer code = %d, want 1; stderr = %q", code, stderr)
+	}
+	if !strings.Contains(stderr, "not one of its options") {
+		t.Fatalf("stderr missing options error: %q", stderr)
 	}
 }
 

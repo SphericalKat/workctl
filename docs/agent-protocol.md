@@ -161,13 +161,13 @@ Workers should run `workctl work context <work-id> --json` before editing. The r
 
 `work context --json` returns the same agent context pack shape used for role prompts: role, work item, relevant full contract records, all decisions, recent related events, dependency summaries with current statuses, and prompt guidance for the work item's role. Non-JSON output remains a compact `id status title` summary.
 
-Planners should create the graph through `workctl work create`, `workctl work update`, `workctl contract create`, and `workctl approval create`. `work update` replaces list fields only when the corresponding flag is present, so omitted fields are left unchanged.
+Planners should create the graph through `workctl work create`, `workctl work update`, `workctl contract create`, and `workctl approval create`. `work update` replaces list fields only when the corresponding flag is present, so omitted fields are left unchanged. Lifecycle-critical lists, including `depends_on`, `blocked_by`, and `gates`, are planner-time fields and can be edited only while work is `pending` or unclaimed `ready`; once work is claimed, blocked, active, submitted, or done, use follow-up work, questions, approvals, gates, submit, and complete instead of erasing those requirements.
 
 Status changes use a centralized lifecycle model. Generic `work update --status` may move ordinary planning states through legal transitions, but it cannot replace semantic commands: use `work claim` for `claimed`, `work submit` for `needs_review`, and `work complete` for `done`. Generic updates cannot reopen terminal work, and terminal statuses are rejected at work creation time.
 
 Executable states require done dependencies and resolved blockers. This applies to `ready`, claimed or active work, submitted work, gate execution, completion, validation, and reconcile. A blocked status without explicit `BlockedBy` entries is invalid and reconcile will not promote it to `ready` because of unrelated global questions or approvals.
 
-`work next` only returns ready work whose dependencies are all `done` and whose blockers are resolved. `work claim` applies the same dependency and blocker checks before assigning an agent.
+`work next` only returns ready work whose dependencies are all `done`, whose blockers are resolved, and whose work file paths are repo-local. `work claim` applies the same dependency and blocker checks before assigning an agent.
 
 File path fields in state are repository-local paths. Absolute paths and `..` escapes are rejected when commands receive context files, target files, test files, allowed write sets, evidence paths, and approval artifacts. Validation also checks intake artifacts, gate output paths, and path-like contract examples or verification entries. Active work items with overlapping non-empty allowed write sets are invalid unless they are the same work item.
 
@@ -191,7 +191,7 @@ When a gate fails while work is `verifying` or `needs_review`, the work item mov
 
 ## Validation
 
-`workctl validate` checks state and graph invariants, including dependencies, incomplete dependencies or unresolved blockers on executable and done work, typed blockers, question work references, repo-local path fields, gate work references, allowed write set conflicts, contract references, integration coverage, required scope and plan approvals, duplicate identifiers, duplicate question and approval IDs, invalid answered question or approval choices, invalid statuses, completed work evidence, latest completed work required gates, and dependency cycles.
+`workctl validate` checks state and graph invariants, including dependencies, incomplete dependencies or unresolved blockers on executable and done work, typed blockers, question work references, repo-local path fields, gate work references, allowed write set conflicts, contract references, integration coverage, required scope and plan approvals, duplicate identifiers, duplicate question and approval IDs, invalid work kind or role, invalid answered question or approval choices, invalid statuses, completed work evidence, latest completed work required gates, and dependency cycles.
 
 Agents should run validation before submitting or completing meaningful work. If validation fails, fix the issue through normal commands or create a structured question when human direction is required.
 

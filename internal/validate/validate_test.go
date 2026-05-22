@@ -49,6 +49,31 @@ func TestValidateFailsUnknownWorkDependency(t *testing.T) {
 	}
 }
 
+func TestValidateFailsInvalidWorkKindAndRole(t *testing.T) {
+	root := initializedRepo(t)
+	writeState(t, root, func(st *state.State) {
+		st.Work = []state.WorkItem{
+			{ID: "W001", Kind: state.WorkKind("invalid-kind"), Role: state.RoleWorker, Status: state.WorkPending, Title: "Invalid kind"},
+			{ID: "W002", Kind: state.WorkImplementation, Role: state.Role("invalid-role"), Status: state.WorkPending, Title: "Invalid role"},
+		}
+	})
+
+	result, err := Run(root)
+
+	if err != nil {
+		t.Fatalf("Run() error = %v", err)
+	}
+	if result.OK {
+		t.Fatal("Run() OK = true, want false")
+	}
+	if !hasFinding(result.Findings, "work.kind_invalid", "W001") {
+		t.Fatalf("Findings missing invalid kind error: %+v", result.Findings)
+	}
+	if !hasFinding(result.Findings, "work.role_invalid", "W002") {
+		t.Fatalf("Findings missing invalid role error: %+v", result.Findings)
+	}
+}
+
 func TestValidateFailsExecutableWorkWithIncompleteDependencies(t *testing.T) {
 	for _, status := range []state.WorkStatus{state.WorkReady, state.WorkClaimed, state.WorkPlanning, state.WorkImplementing, state.WorkVerifying, state.WorkNeedsReview} {
 		t.Run(string(status), func(t *testing.T) {

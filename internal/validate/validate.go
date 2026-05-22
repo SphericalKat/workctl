@@ -77,6 +77,12 @@ func (v *validator) validateWorkItems() map[string]bool {
 		}
 		ids[item.ID] = true
 
+		if !lifecycle.ValidKind(item.Kind) {
+			v.addWorkFinding("work.kind_invalid", item.ID, fmt.Sprintf("work item %q has invalid kind %q", item.ID, item.Kind))
+		}
+		if !lifecycle.ValidRole(item.Role) {
+			v.addWorkFinding("work.role_invalid", item.ID, fmt.Sprintf("work item %q has invalid role %q", item.ID, item.Role))
+		}
 		if !lifecycle.ValidStatus(item.Status) {
 			v.addWorkFinding("work.status_invalid", item.ID, fmt.Sprintf("work item %q has invalid status %q", item.ID, item.Status))
 		}

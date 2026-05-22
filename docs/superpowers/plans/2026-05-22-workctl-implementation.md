@@ -20,6 +20,8 @@
 
 **Central lifecycle hardening note, 2026-05-22:** Work lifecycle predicates now live in a shared internal layer used by work, question, gate, reconcile, and validate paths. Generic `work update --status` cannot replace `work claim`, `work submit`, or `work complete`, cannot reopen terminal work, and cannot move work into executable states unless dependencies are done and explicit blockers are resolved. Completion also requires evidence and the latest required gate run to pass. Gate execution rejects pending, blocked, terminal, dependency-blocked, and blocker-blocked work before running commands. Approval answers are immutable, command path fields reject unsafe paths at write time, and validation catches duplicate question IDs plus invalid answered question or approval choices.
 
+**Remaining invariant hardening note, 2026-05-22:** `work update` now treats `depends_on`, `blocked_by`, and `gates` as planner-time lifecycle requirements that can only be edited while work is `pending` or unclaimed `ready`; claimed, blocked, active, submitted, and done work cannot erase those requirements through generic updates. `work next` filters hand-edited ready work with unsafe file paths, question answers must match declared options, and validation catches invalid work kind or role values.
+
 **Tech Stack:** Go 1.24+, standard library only for product code, JSON state, JSONL event log, YAML-like config emitted as plain text but parsed through a minimal internal parser.
 
 ---

@@ -24,7 +24,7 @@ Agents must use `workctl` commands to mutate state. They must not edit `.workctl
 
 Mutating commands hold a repo-local `.workctl/state.lock` with owner metadata. Fresh locks preserve mutual exclusion; locks older than 30 minutes are treated as stale and recovered automatically so an interrupted process does not permanently block the repo.
 
-State file paths are repo-local. Commands reject unsafe path inputs for work file fields, evidence, and approval artifacts before saving state. Validation also rejects absolute paths, `..` escapes, gate records for unknown work, duplicate question or approval IDs, invalid answered choices, questions that reference unknown work, executable or done work with incomplete dependencies or unresolved blockers, and active work items with overlapping allowed write sets. Question and approval blockers are stored as `question:<id>` and `approval:<id>`; unprefixed blockers are work item IDs.
+State file paths are repo-local. Commands reject unsafe path inputs for work file fields, evidence, and approval artifacts before saving state. Validation also rejects absolute paths, `..` escapes, gate records for unknown work, invalid work kind or role, duplicate question or approval IDs, invalid answered choices, questions that reference unknown work, executable or done work with incomplete dependencies or unresolved blockers, and active work items with overlapping allowed write sets. Question and approval blockers are stored as `question:<id>` and `approval:<id>`; unprefixed blockers are work item IDs.
 
 ## Common Commands
 
@@ -98,7 +98,7 @@ workctl contract changed contract-001 --summary "Provider behavior changed"
 
 `workctl work context <id> --json` returns the agent context pack for the work item role, including the work item, relevant contract records, dependency summaries, recent related events, decisions, and role prompt guidance. Non-JSON output stays a compact human summary.
 
-Use semantic lifecycle commands for lifecycle edges: `work claim` enters `claimed`, `work submit` enters `needs_review`, and `work complete` enters `done`. Generic `work update --status` cannot claim, submit, complete, or reopen terminal work. Executable states require done dependencies and resolved explicit blockers.
+Use semantic lifecycle commands for lifecycle edges: `work claim` enters `claimed`, `work submit` enters `needs_review`, and `work complete` enters `done`. Generic `work update --status` cannot claim, submit, complete, or reopen terminal work. Executable states require done dependencies and resolved explicit blockers. Lifecycle-critical fields such as `depends_on`, `blocked_by`, and `gates` are planner-time fields; `work update` can edit them only while work is still `pending` or unclaimed `ready`.
 
 `work complete` requires submitted evidence, done dependencies, no unresolved blockers, and the latest run for every required gate to be passing. An older passing gate does not override a newer failed required gate. `gate run` only runs for executable work and rejects pending, blocked, and terminal work before executing the command.
 

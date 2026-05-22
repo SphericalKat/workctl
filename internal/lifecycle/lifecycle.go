@@ -30,6 +30,24 @@ func ValidStatus(status state.WorkStatus) bool {
 	}
 }
 
+func ValidKind(kind state.WorkKind) bool {
+	switch kind {
+	case state.WorkResearch, state.WorkSpec, state.WorkImplementation, state.WorkIntegration, state.WorkConformance, state.WorkReview, state.WorkScout, state.WorkCleanup:
+		return true
+	default:
+		return false
+	}
+}
+
+func ValidRole(role state.Role) bool {
+	switch role {
+	case state.RoleCoordinator, state.RolePlanner, state.RoleWorker, state.RoleReviewer, state.RoleScout:
+		return true
+	default:
+		return false
+	}
+}
+
 func BlockedStatus(status state.WorkStatus) bool {
 	return status == state.WorkBlockedOnQuestion || status == state.WorkBlockedOnApproval
 }
@@ -57,7 +75,7 @@ func Claimable(item state.WorkItem, st state.State) bool {
 }
 
 func Listable(item state.WorkItem, st state.State) bool {
-	return item.Status == state.WorkReady && DependenciesDone(item, st) && !HasUnresolvedBlockers(item, st)
+	return item.Status == state.WorkReady && WorkItemPathsValid(item) && DependenciesDone(item, st) && !HasUnresolvedBlockers(item, st)
 }
 
 func Submittable(item state.WorkItem, st state.State) bool {
@@ -248,6 +266,31 @@ func ValidateRepoLocalPaths(label string, paths []string) error {
 	for _, path := range paths {
 		if !RepoLocalPath(path) {
 			return fmt.Errorf("%s path %q is not repo-local", label, path)
+		}
+	}
+	return nil
+}
+
+func WorkItemPathsValid(item state.WorkItem) bool {
+	return ValidateWorkItemPaths(item) == nil
+}
+
+func ValidateWorkItemPaths(item state.WorkItem) error {
+	if err := ValidateRepoLocalPaths("context", item.ContextFiles); err != nil {
+		return err
+	}
+	if err := ValidateRepoLocalPaths("target", item.TargetFiles); err != nil {
+		return err
+	}
+	if err := ValidateRepoLocalPaths("test", item.TestFiles); err != nil {
+		return err
+	}
+	if err := ValidateRepoLocalPaths("allowed-write", item.AllowedWriteSet); err != nil {
+		return err
+	}
+	for _, evidence := range item.Evidence {
+		if !RepoLocalPath(evidence.Path) {
+			return fmt.Errorf("evidence path %q is not repo-local", evidence.Path)
 		}
 	}
 	return nil

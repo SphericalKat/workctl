@@ -98,6 +98,9 @@ func Answer(root string, id string, answer string) error {
 			if st.Questions[i].Status == "answered" {
 				return fmt.Errorf("question %q already answered", id)
 			}
+			if len(st.Questions[i].Options) > 0 && !contains(st.Questions[i].Options, answer) {
+				return fmt.Errorf("question %q answer %q is not one of its options", id, answer)
+			}
 			st.Questions[i].Status = "answered"
 			st.Questions[i].Answer = answer
 			found = true
@@ -166,4 +169,13 @@ func nextQuestionID(questions []state.Question) string {
 		}
 	}
 	return fmt.Sprintf("q-%d", maxID+1)
+}
+
+func contains(values []string, needle string) bool {
+	for _, value := range values {
+		if value == needle {
+			return true
+		}
+	}
+	return false
 }

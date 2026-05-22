@@ -250,6 +250,69 @@ func TestUpdateRejectsExecutableStatusWithUnresolvedBlockers(t *testing.T) {
 	}
 }
 
+func TestUpdateRejectsClearingUnresolvedBlockersWhileActivatingWork(t *testing.T) {
+	root := initializedRepo(t)
+	writeState(t, root, func(st *state.State) {
+		st.Questions = []state.Question{
+			{ID: "q-1", WorkID: "W001", Status: "pending"},
+		}
+		st.Work = []state.WorkItem{
+			{ID: "W001", Kind: state.WorkImplementation, Role: state.RoleWorker, Status: state.WorkBlockedOnQuestion, Title: "Blocked", BlockedBy: []string{"question:q-1"}},
+		}
+	})
+
+	err := Update(root, "W001", UpdateInput{
+		Status:    stringPtr(string(state.WorkImplementing)),
+		BlockedBy: listPtr([]string{}),
+	})
+
+	if err == nil {
+		t.Fatal("Update() error = nil, want unresolved blocker preservation error")
+	}
+	st, err := store.New(root).LoadState()
+	if err != nil {
+		t.Fatalf("LoadState() error = %v", err)
+	}
+	item := findWork(t, st, "W001")
+	if item.Status != state.WorkBlockedOnQuestion {
+		t.Fatalf("status = %q, want unchanged blocked_on_question", item.Status)
+	}
+	if strings.Join(item.BlockedBy, ",") != "question:q-1" {
+		t.Fatalf("BlockedBy = %#v, want original question blocker", item.BlockedBy)
+	}
+}
+
+func TestUpdateRejectsClearingGatesAfterSubmit(t *testing.T) {
+	root := initializedRepo(t)
+	writeState(t, root, func(st *state.State) {
+		st.Work = []state.WorkItem{
+			{
+				ID:       "W001",
+				Kind:     state.WorkImplementation,
+				Role:     state.RoleWorker,
+				Status:   state.WorkNeedsReview,
+				Title:    "Submitted",
+				Gates:    []string{"go test ./internal/work"},
+				Evidence: []state.Evidence{{Type: "note", Summary: "Submitted"}},
+			},
+		}
+	})
+
+	err := Update(root, "W001", UpdateInput{Gates: listPtr([]string{})})
+
+	if err == nil {
+		t.Fatal("Update() error = nil, want active gate edit error")
+	}
+	st, err := store.New(root).LoadState()
+	if err != nil {
+		t.Fatalf("LoadState() error = %v", err)
+	}
+	item := findWork(t, st, "W001")
+	if strings.Join(item.Gates, ",") != "go test ./internal/work" {
+		t.Fatalf("Gates = %#v, want original required gate", item.Gates)
+	}
+}
+
 func TestNextReturnsReadyWorkForRole(t *testing.T) {
 	root := initializedRepo(t)
 	writeState(t, root, func(st *state.State) {
@@ -316,6 +379,25 @@ func TestNextSkipsReadyWorkWithUnresolvedBlockers(t *testing.T) {
 	}
 	if len(items) != 1 || items[0].ID != "W003" {
 		t.Fatalf("Next() returned %+v, want only W003", items)
+	}
+}
+
+func TestNextSkipsReadyWorkWithUnsafeTargetFiles(t *testing.T) {
+	root := initializedRepo(t)
+	writeState(t, root, func(st *state.State) {
+		st.Work = []state.WorkItem{
+			{ID: "W001", Kind: state.WorkImplementation, Role: state.RoleWorker, Status: state.WorkReady, Title: "Unsafe", TargetFiles: []string{"../outside"}},
+			{ID: "W002", Kind: state.WorkImplementation, Role: state.RoleWorker, Status: state.WorkReady, Title: "Safe", TargetFiles: []string{"internal/work/work.go"}},
+		}
+	})
+
+	items, err := Next(root, state.RoleWorker)
+
+	if err != nil {
+		t.Fatalf("Next() error = %v", err)
+	}
+	if len(items) != 1 || items[0].ID != "W002" {
+		t.Fatalf("Next() returned %+v, want only W002", items)
 	}
 }
 

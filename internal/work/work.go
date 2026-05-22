@@ -75,14 +75,14 @@ func Update(root string, id string, in UpdateInput) error {
 		}
 		if in.Kind != nil {
 			kind := state.WorkKind(*in.Kind)
-			if !validKind(kind) {
+			if !lifecycle.ValidKind(kind) {
 				return fmt.Errorf("invalid work kind %q", kind)
 			}
 			candidate.Kind = kind
 		}
 		if in.Role != nil {
 			role := state.Role(*in.Role)
-			if !validRole(role) {
+			if !lifecycle.ValidRole(role) {
 				return fmt.Errorf("invalid work role %q", role)
 			}
 			candidate.Role = role
@@ -118,6 +118,9 @@ func Update(root string, id string, in UpdateInput) error {
 			candidate.ClaimTTLSeconds = *in.ClaimTTLSeconds
 		}
 		if err := validateWorkPaths(candidate); err != nil {
+			return err
+		}
+		if err := lifecycleCriticalEditsAllowed(st.Work[i], in); err != nil {
 			return err
 		}
 		nextState := *st
@@ -277,10 +280,10 @@ func validateWorkItem(item state.WorkItem) error {
 	if item.ID == "" {
 		return fmt.Errorf("work id is required")
 	}
-	if !validKind(item.Kind) {
+	if !lifecycle.ValidKind(item.Kind) {
 		return fmt.Errorf("invalid work kind %q", item.Kind)
 	}
-	if !validRole(item.Role) {
+	if !lifecycle.ValidRole(item.Role) {
 		return fmt.Errorf("invalid work role %q", item.Role)
 	}
 	if !lifecycle.ValidStatus(item.Status) {
@@ -296,42 +299,29 @@ func validateWorkItem(item state.WorkItem) error {
 }
 
 func validateWorkPaths(item state.WorkItem) error {
-	if err := lifecycle.ValidateRepoLocalPaths("context", item.ContextFiles); err != nil {
-		return err
+	return lifecycle.ValidateWorkItemPaths(item)
+}
+
+func lifecycleCriticalEditsAllowed(original state.WorkItem, in UpdateInput) error {
+	if in.DependsOn == nil && in.BlockedBy == nil && in.Gates == nil {
+		return nil
 	}
-	if err := lifecycle.ValidateRepoLocalPaths("target", item.TargetFiles); err != nil {
-		return err
-	}
-	if err := lifecycle.ValidateRepoLocalPaths("test", item.TestFiles); err != nil {
-		return err
-	}
-	if err := lifecycle.ValidateRepoLocalPaths("allowed-write", item.AllowedWriteSet); err != nil {
-		return err
-	}
-	for _, evidence := range item.Evidence {
-		if !lifecycle.RepoLocalPath(evidence.Path) {
-			return fmt.Errorf("evidence path %q is not repo-local", evidence.Path)
+	switch original.Status {
+	case state.WorkPending:
+		return nil
+	case state.WorkReady:
+		if original.ClaimedBy == "" && original.ClaimedAt == "" {
+			return nil
 		}
-	}
-	return nil
-}
-
-func validKind(kind state.WorkKind) bool {
-	switch kind {
-	case state.WorkResearch, state.WorkSpec, state.WorkImplementation, state.WorkIntegration, state.WorkConformance, state.WorkReview, state.WorkScout, state.WorkCleanup:
-		return true
 	default:
-		return false
 	}
-}
-
-func validRole(role state.Role) bool {
-	switch role {
-	case state.RoleCoordinator, state.RolePlanner, state.RoleWorker, state.RoleReviewer, state.RoleScout:
-		return true
-	default:
-		return false
+	if in.DependsOn != nil {
+		return fmt.Errorf("work item %q cannot edit depends_on after status %q; create follow-up work or move through lifecycle commands", original.ID, original.Status)
 	}
+	if in.BlockedBy != nil {
+		return fmt.Errorf("work item %q cannot edit blocked_by after status %q while unresolved blockers may be required", original.ID, original.Status)
+	}
+	return fmt.Errorf("work item %q cannot edit gates after status %q because completion requirements are fixed", original.ID, original.Status)
 }
 
 func findWorkIndex(st state.State, id string) int {

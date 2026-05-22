@@ -219,3 +219,29 @@ func TestQuestionAnswerRejectsAlreadyAnsweredQuestion(t *testing.T) {
 		t.Fatalf("question.answered events = %d, want 1", answeredEvents)
 	}
 }
+
+func TestQuestionAnswerRejectsAnswerOutsideOptions(t *testing.T) {
+	root := testutil.TempRepo(t)
+	if err := initx.Run(root, initx.Options{}); err != nil {
+		t.Fatalf("init: %v", err)
+	}
+	if err := Create(root, state.Question{ID: "q1", Prompt: "Which path?", Kind: "clarification", Options: []string{"left", "right"}}); err != nil {
+		t.Fatalf("Create() error = %v", err)
+	}
+
+	err := Answer(root, "q1", "middle")
+
+	if err == nil {
+		t.Fatal("Answer() error = nil, want invalid option error")
+	}
+	st, err := store.New(root).LoadState()
+	if err != nil {
+		t.Fatalf("LoadState() error = %v", err)
+	}
+	if st.Questions[0].Status != "pending" {
+		t.Fatalf("Question.Status = %q, want pending", st.Questions[0].Status)
+	}
+	if st.Questions[0].Answer != "" {
+		t.Fatalf("Question.Answer = %q, want empty", st.Questions[0].Answer)
+	}
+}
