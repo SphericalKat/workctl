@@ -83,6 +83,37 @@ func TestReconcileDemotesReadyWorkWithIncompleteDependencies(t *testing.T) {
 	}
 }
 
+func TestReconcileDemotesReadyWorkWithUnresolvedBlockers(t *testing.T) {
+	root := initializedRepo(t)
+	writeState(t, root, func(st *state.State) {
+		st.Questions = []state.Question{
+			{ID: "q-1", WorkID: "W001", Status: "pending"},
+		}
+		st.Approvals = []state.Approval{
+			{ID: "a-1", Type: "plan_approval", Status: "pending"},
+		}
+		st.Work = []state.WorkItem{
+			{ID: "W001", Kind: state.WorkImplementation, Role: state.RoleWorker, Status: state.WorkReady, Title: "Question blocked", BlockedBy: []string{"question:q-1"}},
+			{ID: "W002", Kind: state.WorkImplementation, Role: state.RoleWorker, Status: state.WorkReady, Title: "Approval blocked", BlockedBy: []string{"approval:a-1"}},
+		}
+	})
+
+	summary, err := Run(root)
+
+	if err != nil {
+		t.Fatalf("Run() error = %v", err)
+	}
+	if summary.Ready != 0 {
+		t.Fatalf("summary.Ready = %d, want 0", summary.Ready)
+	}
+	if item := loadWork(t, root, "W001"); item.Status != state.WorkBlockedOnQuestion {
+		t.Fatalf("question-blocked status = %q, want %q", item.Status, state.WorkBlockedOnQuestion)
+	}
+	if item := loadWork(t, root, "W002"); item.Status != state.WorkBlockedOnApproval {
+		t.Fatalf("approval-blocked status = %q, want %q", item.Status, state.WorkBlockedOnApproval)
+	}
+}
+
 func TestReconcileUnblocksAnsweredQuestionsWhenDepsDone(t *testing.T) {
 	root := initializedRepo(t)
 	writeState(t, root, func(st *state.State) {

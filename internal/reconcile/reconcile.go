@@ -43,14 +43,18 @@ func Run(root string) (Summary, error) {
 		item := &st.Work[i]
 		switch item.Status {
 		case state.WorkReady:
-			if !dependenciesDone(item.DependsOn, done) {
+			item.BlockedBy = unresolvedBlockers(item.Status, item.BlockedBy, questions, approvals, done)
+			if len(item.BlockedBy) > 0 {
+				item.Status = blockedStatus(item.BlockedBy[0], questions, approvals)
+				item.UpdatedAt = nowText
+			} else if !dependenciesDone(item.DependsOn, done) {
 				item.Status = state.WorkPending
 				item.UpdatedAt = nowText
 			}
 		case state.WorkPending, state.WorkBlockedOnQuestion, state.WorkBlockedOnApproval:
 			originalStatus := item.Status
 			originalBlockers := len(item.BlockedBy)
-			item.BlockedBy = unresolvedBlockers(item.Status, item.BlockedBy, questions, approvals)
+			item.BlockedBy = unresolvedBlockers(item.Status, item.BlockedBy, questions, approvals, done)
 			if len(item.BlockedBy) == 0 && dependenciesDone(item.DependsOn, done) {
 				item.Status = state.WorkReady
 				item.UpdatedAt = nowText
@@ -133,13 +137,13 @@ func approvalStatuses(approvals []state.Approval) map[string]bool {
 	return statuses
 }
 
-func unresolvedBlockers(status state.WorkStatus, blockers []string, questions map[string]bool, approvals map[string]bool) []string {
+func unresolvedBlockers(status state.WorkStatus, blockers []string, questions map[string]bool, approvals map[string]bool, done map[string]bool) []string {
 	if len(blockers) == 0 {
 		return blockers
 	}
 	unresolved := make([]string, 0, len(blockers))
 	for _, blocker := range blockers {
-		if blockerResolved(status, blocker, questions, approvals) {
+		if blockerResolved(status, blocker, questions, approvals, done) {
 			continue
 		}
 		unresolved = append(unresolved, blocker)
@@ -147,20 +151,39 @@ func unresolvedBlockers(status state.WorkStatus, blockers []string, questions ma
 	return unresolved
 }
 
-func blockerResolved(status state.WorkStatus, blocker string, questions map[string]bool, approvals map[string]bool) bool {
+func blockerResolved(status state.WorkStatus, blocker string, questions map[string]bool, approvals map[string]bool, done map[string]bool) bool {
 	if strings.HasPrefix(blocker, "question:") {
 		return questions[strings.TrimPrefix(blocker, "question:")]
 	}
 	if strings.HasPrefix(blocker, "approval:") {
 		return approvals[strings.TrimPrefix(blocker, "approval:")]
 	}
-	if answered, ok := questions[blocker]; ok && (status == state.WorkBlockedOnQuestion || status == state.WorkPending) {
+	if answered, ok := questions[blocker]; ok && (status == state.WorkBlockedOnQuestion || status == state.WorkPending || status == state.WorkReady) {
 		return answered
 	}
-	if answered, ok := approvals[blocker]; ok && (status == state.WorkBlockedOnApproval || status == state.WorkPending) {
+	if answered, ok := approvals[blocker]; ok && (status == state.WorkBlockedOnApproval || status == state.WorkPending || status == state.WorkReady) {
 		return answered
+	}
+	if done[blocker] {
+		return true
 	}
 	return false
+}
+
+func blockedStatus(blocker string, questions map[string]bool, approvals map[string]bool) state.WorkStatus {
+	if strings.HasPrefix(blocker, "question:") {
+		return state.WorkBlockedOnQuestion
+	}
+	if strings.HasPrefix(blocker, "approval:") {
+		return state.WorkBlockedOnApproval
+	}
+	if _, ok := questions[blocker]; ok {
+		return state.WorkBlockedOnQuestion
+	}
+	if _, ok := approvals[blocker]; ok {
+		return state.WorkBlockedOnApproval
+	}
+	return state.WorkPending
 }
 
 func isBlocked(status state.WorkStatus) bool {

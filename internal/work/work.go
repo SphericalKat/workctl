@@ -2,6 +2,7 @@ package work
 
 import (
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/sphericalkat/workctl/internal/state"
@@ -122,7 +123,7 @@ func Next(root string, role state.Role) ([]state.WorkItem, error) {
 	var items []state.WorkItem
 	done := doneWork(st.Work)
 	for _, item := range st.Work {
-		if item.Role == role && item.Status == state.WorkReady && dependenciesDone(item.DependsOn, done) {
+		if item.Role == role && item.Status == state.WorkReady && dependenciesDone(item.DependsOn, done) && !hasUnresolvedBlockers(item, st) {
 			items = append(items, item)
 		}
 	}
@@ -146,6 +147,9 @@ func Claim(root string, id string, agent string) error {
 		}
 		if !dependenciesDone(st.Work[i].DependsOn, doneWork(st.Work)) {
 			return fmt.Errorf("work item %q has incomplete dependencies", id)
+		}
+		if hasUnresolvedBlockers(st.Work[i], *st) {
+			return fmt.Errorf("work item %q has unresolved blockers", id)
 		}
 		st.Work[i].Status = state.WorkClaimed
 		st.Work[i].ClaimedBy = agent
@@ -322,6 +326,72 @@ func dependenciesDone(dependsOn []string, done map[string]bool) bool {
 		}
 	}
 	return true
+}
+
+func hasUnresolvedBlockers(item state.WorkItem, st state.State) bool {
+	for _, blocker := range item.BlockedBy {
+		if !blockerResolved(blocker, st) {
+			return true
+		}
+	}
+	return false
+}
+
+func blockerResolved(blocker string, st state.State) bool {
+	if strings.HasPrefix(blocker, "question:") {
+		return questionAnswered(st.Questions, strings.TrimPrefix(blocker, "question:"))
+	}
+	if strings.HasPrefix(blocker, "approval:") {
+		return approvalAnswered(st.Approvals, strings.TrimPrefix(blocker, "approval:"))
+	}
+	if questionExists(st.Questions, blocker) {
+		return questionAnswered(st.Questions, blocker)
+	}
+	if approvalExists(st.Approvals, blocker) {
+		return approvalAnswered(st.Approvals, blocker)
+	}
+	for _, item := range st.Work {
+		if item.ID == blocker {
+			return item.Status == state.WorkDone
+		}
+	}
+	return false
+}
+
+func questionExists(questions []state.Question, id string) bool {
+	for _, question := range questions {
+		if question.ID == id {
+			return true
+		}
+	}
+	return false
+}
+
+func questionAnswered(questions []state.Question, id string) bool {
+	for _, question := range questions {
+		if question.ID == id {
+			return question.Status == "answered"
+		}
+	}
+	return false
+}
+
+func approvalExists(approvals []state.Approval, id string) bool {
+	for _, approval := range approvals {
+		if approval.ID == id {
+			return true
+		}
+	}
+	return false
+}
+
+func approvalAnswered(approvals []state.Approval, id string) bool {
+	for _, approval := range approvals {
+		if approval.ID == id {
+			return approval.Status != "pending"
+		}
+	}
+	return false
 }
 
 func isTerminalStatus(status state.WorkStatus) bool {

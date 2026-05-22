@@ -24,7 +24,7 @@ Agents must use `workctl` commands to mutate state. They must not edit `.workctl
 
 Mutating commands hold a repo-local `.workctl/state.lock` with owner metadata. Fresh locks preserve mutual exclusion; locks older than 30 minutes are treated as stale and recovered automatically so an interrupted process does not permanently block the repo.
 
-State file paths are repo-local. Validation rejects absolute paths, `..` escapes, gate records for unknown work, duplicate approval IDs, questions that reference unknown work, executable work with incomplete dependencies, and active work items with overlapping allowed write sets. Question and approval blockers are stored as `question:<id>` and `approval:<id>`; unprefixed blockers are work item IDs.
+State file paths are repo-local. Validation rejects absolute paths, `..` escapes, gate records for unknown work, duplicate approval IDs, questions that reference unknown work, executable work with incomplete dependencies or unresolved blockers, and active work items with overlapping allowed write sets. Question and approval blockers are stored as `question:<id>` and `approval:<id>`; unprefixed blockers are work item IDs.
 
 ## Common Commands
 

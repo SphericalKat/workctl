@@ -30,22 +30,11 @@ func Run(root string, workID string, cmd Command) (state.GateRun, error) {
 	}
 
 	s := store.New(root)
-	lock, err := s.TryLock()
-	if err != nil {
-		return state.GateRun{}, err
-	}
-	defer lock.Close()
-
 	if err := s.EnsureDirs(); err != nil {
 		return state.GateRun{}, err
 	}
-	st, err := s.LoadState()
-	if err != nil {
+	if err := requireWorkExists(s, workID); err != nil {
 		return state.GateRun{}, err
-	}
-	workIndex := findWorkIndex(st.Work, workID)
-	if workIndex < 0 {
-		return state.GateRun{}, fmt.Errorf("work item %q not found", workID)
 	}
 
 	started := time.Now().UTC()
@@ -97,6 +86,45 @@ func Run(root string, workID string, cmd Command) (state.GateRun, error) {
 		Status:     status,
 	}
 
+	if err := recordGateRun(s, workID, run, exitCode, status, finished); err != nil {
+		return state.GateRun{}, err
+	}
+	return run, nil
+}
+
+func requireWorkExists(s store.Store, workID string) error {
+	lock, err := s.TryLock()
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
+
+	st, err := s.LoadState()
+	if err != nil {
+		return err
+	}
+	if findWorkIndex(st.Work, workID) < 0 {
+		return fmt.Errorf("work item %q not found", workID)
+	}
+	return nil
+}
+
+func recordGateRun(s store.Store, workID string, run state.GateRun, exitCode int, status string, finished time.Time) error {
+	lock, err := s.TryLock()
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
+
+	st, err := s.LoadState()
+	if err != nil {
+		return err
+	}
+	workIndex := findWorkIndex(st.Work, workID)
+	if workIndex < 0 {
+		return fmt.Errorf("work item %q not found", workID)
+	}
+
 	st.Gates = append(st.Gates, run)
 	if run.Status == "failed" && shouldReturnToImplementing(st.Work[workIndex].Status) {
 		st.Work[workIndex].Status = state.WorkImplementing
@@ -116,12 +144,9 @@ func Run(root string, workID string, cmd Command) (state.GateRun, error) {
 			"output_path": run.OutputPath,
 		},
 	}); err != nil {
-		return state.GateRun{}, err
+		return err
 	}
-	if err := s.SaveState(st); err != nil {
-		return state.GateRun{}, err
-	}
-	return run, nil
+	return s.SaveState(st)
 }
 
 func findWorkIndex(items []state.WorkItem, id string) int {

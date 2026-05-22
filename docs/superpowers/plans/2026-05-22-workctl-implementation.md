@@ -16,6 +16,8 @@
 
 **Whole-product readiness note, 2026-05-22:** State locks now write owner metadata and automatically recover locks older than 30 minutes while preserving mutual exclusion for fresh locks. `work context --json` returns the agent context pack for the work item's role, including full relevant contracts, recent related events, decisions, dependency summaries, and prompt guidance. Immediate `contract.impacted` events include `change_event_id`, matching reconcile's dedupe key so `contract changed` followed by `reconcile` does not duplicate impacts for the same change/work pair.
 
+**Final state-safety note, 2026-05-22:** Gate commands validate the target work item before execution, release the state lock while the external command runs, then reacquire the lock and merge the gate result into the latest state. `work next`, `work claim`, validation, and reconcile now treat ready or otherwise executable work with unresolved question or approval blockers as unavailable until those blockers resolve.
+
 **Tech Stack:** Go 1.24+, standard library only for product code, JSON state, JSONL event log, YAML-like config emitted as plain text but parsed through a minimal internal parser.
 
 ---

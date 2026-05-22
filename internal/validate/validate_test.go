@@ -75,6 +75,41 @@ func TestValidateFailsExecutableWorkWithIncompleteDependencies(t *testing.T) {
 	}
 }
 
+func TestValidateFailsExecutableWorkWithUnresolvedBlockers(t *testing.T) {
+	for _, status := range []state.WorkStatus{state.WorkReady, state.WorkClaimed, state.WorkPlanning, state.WorkImplementing, state.WorkVerifying, state.WorkNeedsReview} {
+		t.Run(string(status), func(t *testing.T) {
+			root := initializedRepo(t)
+			writeState(t, root, func(st *state.State) {
+				st.Questions = []state.Question{
+					{ID: "q-1", WorkID: "W001", Status: "pending"},
+				}
+				st.Approvals = []state.Approval{
+					{ID: "a-1", Type: "plan_approval", Status: "pending"},
+				}
+				st.Work = []state.WorkItem{
+					{ID: "W001", Kind: state.WorkImplementation, Role: state.RoleWorker, Status: status, Title: "Question blocked", BlockedBy: []string{"question:q-1"}},
+					{ID: "W002", Kind: state.WorkImplementation, Role: state.RoleWorker, Status: status, Title: "Approval blocked", BlockedBy: []string{"approval:a-1"}},
+				}
+			})
+
+			result, err := Run(root)
+
+			if err != nil {
+				t.Fatalf("Run() error = %v", err)
+			}
+			if result.OK {
+				t.Fatal("Run() OK = true, want false")
+			}
+			if !hasFinding(result.Findings, "work.blocker_unresolved_executable", "W001") {
+				t.Fatalf("Findings missing unresolved question blocker: %+v", result.Findings)
+			}
+			if !hasFinding(result.Findings, "work.blocker_unresolved_executable", "W002") {
+				t.Fatalf("Findings missing unresolved approval blocker: %+v", result.Findings)
+			}
+		})
+	}
+}
+
 func TestValidateFailsQuestionWithUnknownWorkID(t *testing.T) {
 	root := initializedRepo(t)
 	writeState(t, root, func(st *state.State) {

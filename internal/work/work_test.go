@@ -213,6 +213,32 @@ func TestNextSkipsReadyWorkWithIncompleteDependencies(t *testing.T) {
 	}
 }
 
+func TestNextSkipsReadyWorkWithUnresolvedBlockers(t *testing.T) {
+	root := initializedRepo(t)
+	writeState(t, root, func(st *state.State) {
+		st.Questions = []state.Question{
+			{ID: "q-1", WorkID: "W001", Status: "pending"},
+		}
+		st.Approvals = []state.Approval{
+			{ID: "a-1", Type: "plan_approval", Status: "pending"},
+		}
+		st.Work = []state.WorkItem{
+			{ID: "W001", Kind: state.WorkImplementation, Role: state.RoleWorker, Status: state.WorkReady, Title: "Question blocked", BlockedBy: []string{"question:q-1"}},
+			{ID: "W002", Kind: state.WorkImplementation, Role: state.RoleWorker, Status: state.WorkReady, Title: "Approval blocked", BlockedBy: []string{"approval:a-1"}},
+			{ID: "W003", Kind: state.WorkImplementation, Role: state.RoleWorker, Status: state.WorkReady, Title: "Available"},
+		}
+	})
+
+	items, err := Next(root, state.RoleWorker)
+
+	if err != nil {
+		t.Fatalf("Next() error = %v", err)
+	}
+	if len(items) != 1 || items[0].ID != "W003" {
+		t.Fatalf("Next() returned %+v, want only W003", items)
+	}
+}
+
 func TestClaimOnlyClaimsReadyWork(t *testing.T) {
 	root := initializedRepo(t)
 	writeState(t, root, func(st *state.State) {
@@ -242,6 +268,39 @@ func TestClaimOnlyClaimsReadyWork(t *testing.T) {
 	pending := findWork(t, st, "W002")
 	if pending.Status != state.WorkPending || pending.ClaimedBy != "" {
 		t.Fatalf("pending item changed unexpectedly: %+v", pending)
+	}
+}
+
+func TestClaimRejectsReadyWorkWithUnresolvedBlockers(t *testing.T) {
+	root := initializedRepo(t)
+	writeState(t, root, func(st *state.State) {
+		st.Questions = []state.Question{
+			{ID: "q-1", WorkID: "W001", Status: "pending"},
+		}
+		st.Approvals = []state.Approval{
+			{ID: "a-1", Type: "plan_approval", Status: "pending"},
+		}
+		st.Work = []state.WorkItem{
+			{ID: "W001", Kind: state.WorkImplementation, Role: state.RoleWorker, Status: state.WorkReady, Title: "Question blocked", BlockedBy: []string{"question:q-1"}},
+			{ID: "W002", Kind: state.WorkImplementation, Role: state.RoleWorker, Status: state.WorkReady, Title: "Approval blocked", BlockedBy: []string{"approval:a-1"}},
+		}
+	})
+
+	if err := Claim(root, "W001", "codex-worker-1"); err == nil {
+		t.Fatal("Claim() question-blocked error = nil, want error")
+	}
+	if err := Claim(root, "W002", "codex-worker-2"); err == nil {
+		t.Fatal("Claim() approval-blocked error = nil, want error")
+	}
+	st, err := store.New(root).LoadState()
+	if err != nil {
+		t.Fatalf("LoadState() error = %v", err)
+	}
+	for _, id := range []string{"W001", "W002"} {
+		item := findWork(t, st, id)
+		if item.Status != state.WorkReady || item.ClaimedBy != "" {
+			t.Fatalf("blocked item %s changed unexpectedly: %+v", id, item)
+		}
 	}
 }
 

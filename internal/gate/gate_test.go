@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/sphericalkat/workctl/internal/initx"
 	"github.com/sphericalkat/workctl/internal/state"
@@ -192,6 +193,47 @@ func TestRunGateRejectsUnknownWorkIDBeforeRunningCommand(t *testing.T) {
 	}
 	if len(st.Gates) != 0 {
 		t.Fatalf("Gates length = %d, want 0", len(st.Gates))
+	}
+}
+
+func TestRunGateMergesResultIntoLatestState(t *testing.T) {
+	root := initializedRepo(t)
+	addWork(t, root, "W001")
+	started := filepath.Join(root, "gate-started")
+
+	done := make(chan error, 1)
+	go func() {
+		_, err := Run(root, "W001", Command{Name: "sh", Args: []string{"-c", "touch gate-started; sleep 1"}})
+		done <- err
+	}()
+
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		if _, err := os.Stat(started); err == nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("gate command did not start")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	writeGateState(t, root, func(st *state.State) {
+		st.Work = append(st.Work, state.WorkItem{ID: "W002", Kind: state.WorkImplementation, Role: state.RoleWorker, Status: state.WorkReady, Title: "Concurrent work"})
+	})
+
+	if err := <-done; err != nil {
+		t.Fatalf("Run() error = %v", err)
+	}
+	st, err := store.New(root).LoadState()
+	if err != nil {
+		t.Fatalf("LoadState() error = %v", err)
+	}
+	if findWorkIndex(st.Work, "W002") < 0 {
+		t.Fatalf("concurrent work missing after gate save: %+v", st.Work)
+	}
+	if len(st.Gates) != 1 {
+		t.Fatalf("Gates length = %d, want 1", len(st.Gates))
 	}
 }
 

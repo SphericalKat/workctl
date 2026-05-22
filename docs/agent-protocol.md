@@ -165,7 +165,7 @@ Planners should create the graph through `workctl work create`, `workctl work up
 
 Status changes through `work update --status` must follow the work lifecycle transition model. `done` is only set through `work complete`, terminal work is not reopened by generic update commands, and terminal statuses are rejected at work creation time.
 
-`work next` only returns ready work whose dependencies are all `done`. `work claim` applies the same dependency check before assigning an agent.
+`work next` only returns ready work whose dependencies are all `done` and whose blockers are resolved. `work claim` applies the same dependency and blocker checks before assigning an agent.
 
 File path fields in state are repository-local paths. Absolute paths and `..` escapes are invalid for context files, target files, test files, allowed write sets, evidence paths, intake artifacts, approval artifacts, gate output paths, and path-like contract examples or verification entries. Active work items with overlapping non-empty allowed write sets are invalid unless they are the same work item.
 
@@ -179,7 +179,7 @@ Validation should fail when meaningful provider and consumer relationships lack 
 
 ## Gates
 
-Gates are verification commands attached to work. `workctl gate run <work-id> -- <command> [args...]` executes a command and records the result. The work ID must exist before the command runs.
+Gates are verification commands attached to work. `workctl gate run <work-id> -- <command> [args...]` executes a command and records the result. The work ID must exist before the command runs. Gate commands do not hold the state lock while the external command executes; the result is merged into the latest state under the lock after the command finishes.
 
 A gate record includes the command, exit code, status, and captured output or log reference. Required gates must pass before work completion.
 
@@ -187,13 +187,13 @@ When a gate fails while work is `verifying` or `needs_review`, the work item mov
 
 ## Validation
 
-`workctl validate` checks state and graph invariants, including dependencies, incomplete dependencies on executable work, typed blockers, question work references, repo-local path fields, gate work references, allowed write set conflicts, contract references, integration coverage, required scope and plan approvals, duplicate identifiers, duplicate approval IDs, invalid statuses, completed work evidence, completed work required gates, and dependency cycles.
+`workctl validate` checks state and graph invariants, including dependencies, incomplete dependencies or unresolved blockers on executable work, typed blockers, question work references, repo-local path fields, gate work references, allowed write set conflicts, contract references, integration coverage, required scope and plan approvals, duplicate identifiers, duplicate approval IDs, invalid statuses, completed work evidence, completed work required gates, and dependency cycles.
 
 Agents should run validation before submitting or completing meaningful work. If validation fails, fix the issue through normal commands or create a structured question when human direction is required.
 
 ## Reconcile
 
-`workctl reconcile` updates derived state and reports drift. It can compute ready work, demote ready work whose dependencies are no longer done, sweep stale claims, and identify impacted consumers after contract changes.
+`workctl reconcile` updates derived state and reports drift. It can compute ready work, demote ready work whose dependencies are no longer done or whose blockers remain unresolved, sweep stale claims, and identify impacted consumers after contract changes.
 
 Reconcile does not launch agents, approve work, bypass gates, or override required human decisions.
 

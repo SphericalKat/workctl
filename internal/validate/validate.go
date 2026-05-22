@@ -111,6 +111,9 @@ func (v *validator) validateWorkReferences() {
 		for _, blocker := range item.BlockedBy {
 			v.validateBlocker(item, blocker)
 		}
+		if statusRequiresDoneDependencies(item.Status) && v.hasUnresolvedBlocker(item, done) {
+			v.addWorkFinding("work.blocker_unresolved_executable", item.ID, fmt.Sprintf("work item %q is %q but has unresolved blockers", item.ID, item.Status))
+		}
 	}
 }
 
@@ -170,6 +173,36 @@ func (v *validator) validateBlocker(item state.WorkItem, blocker string) {
 		}
 		v.addWorkFinding("work.blocker_unknown", item.ID, fmt.Sprintf("work item %q is blocked by unknown work item %q", item.ID, blocker))
 	}
+}
+
+func (v *validator) hasUnresolvedBlocker(item state.WorkItem, done map[string]bool) bool {
+	for _, blocker := range item.BlockedBy {
+		if v.blockerUnresolved(blocker, done) {
+			return true
+		}
+	}
+	return false
+}
+
+func (v *validator) blockerUnresolved(blocker string, done map[string]bool) bool {
+	if strings.HasPrefix(blocker, "question:") {
+		question, ok := v.questions[strings.TrimPrefix(blocker, "question:")]
+		return ok && question.Status != "answered"
+	}
+	if strings.HasPrefix(blocker, "approval:") {
+		approval, ok := v.approvals[strings.TrimPrefix(blocker, "approval:")]
+		return ok && approval.Status == "pending"
+	}
+	if question, ok := v.questions[blocker]; ok {
+		return question.Status != "answered"
+	}
+	if approval, ok := v.approvals[blocker]; ok {
+		return approval.Status == "pending"
+	}
+	if v.workIDs[blocker] {
+		return !done[blocker]
+	}
+	return false
 }
 
 func (v *validator) validateIntakePaths() {
