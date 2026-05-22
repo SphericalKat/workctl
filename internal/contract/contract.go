@@ -28,12 +28,9 @@ func Create(root string, c state.Contract) error {
 		return fmt.Errorf("contract %q already exists", c.ID)
 	}
 	st.Contracts = append(st.Contracts, c)
-	if err := s.SaveState(st); err != nil {
-		return err
-	}
 
 	now := time.Now().UTC().Format(time.RFC3339)
-	return s.AppendEvent(state.Event{
+	if err := s.AppendEvent(state.Event{
 		ID:        fmt.Sprintf("evt-contract.created-%s-%d", c.ID, time.Now().UTC().UnixNano()),
 		Type:      "contract.created",
 		Actor:     "workctl",
@@ -41,7 +38,10 @@ func Create(root string, c state.Contract) error {
 		Payload: map[string]any{
 			"contract_id": c.ID,
 		},
-	})
+	}); err != nil {
+		return err
+	}
+	return s.SaveState(st)
 }
 
 func List(root string) ([]state.Contract, error) {

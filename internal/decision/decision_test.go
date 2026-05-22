@@ -48,7 +48,7 @@ func TestRecordDecisionPersistsStateAndEvent(t *testing.T) {
 	}
 }
 
-func TestRecordDoesNotAppendEventWhenStateSaveFails(t *testing.T) {
+func TestRecordAppendsEventBeforeStateSaveFails(t *testing.T) {
 	root := testutil.TempRepo(t)
 	if err := initx.Run(root, initx.Options{}); err != nil {
 		t.Fatalf("init: %v", err)
@@ -63,13 +63,20 @@ func TestRecordDoesNotAppendEventWhenStateSaveFails(t *testing.T) {
 	if err == nil {
 		t.Fatal("Record() error = nil, want error")
 	}
+	st, err := s.LoadState()
+	if err != nil {
+		t.Fatalf("LoadState() error = %v", err)
+	}
+	if len(st.Decisions) != 0 {
+		t.Fatalf("decisions length = %d, want 0", len(st.Decisions))
+	}
 	events, err := s.LoadEvents()
 	if err != nil {
 		t.Fatalf("LoadEvents() error = %v", err)
 	}
 	recorded := eventsOfType(events, "decision.recorded")
-	if len(recorded) != 0 {
-		t.Fatalf("decision.recorded events length = %d, want 0", len(recorded))
+	if len(recorded) != 1 {
+		t.Fatalf("decision.recorded events length = %d, want 1", len(recorded))
 	}
 }
 

@@ -73,9 +73,6 @@ func Run(root string) (Summary, error) {
 		summary.Impacted = append(summary.Impacted, evt.WorkID)
 	}
 
-	if err := s.SaveState(st); err != nil {
-		return Summary{}, err
-	}
 	for _, evt := range impactEvents {
 		if err := s.AppendEvent(evt); err != nil {
 			return Summary{}, err
@@ -92,6 +89,9 @@ func Run(root string) (Summary, error) {
 			"impacted":     summary.Impacted,
 		},
 	}); err != nil {
+		return Summary{}, err
+	}
+	if err := s.SaveState(st); err != nil {
 		return Summary{}, err
 	}
 

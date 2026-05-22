@@ -52,15 +52,15 @@ func Run(root string, opts Options) error {
 			Work:      []state.WorkItem{},
 			Gates:     []state.GateRun{},
 		}
-		if err := s.SaveState(st); err != nil {
-			return err
-		}
 		if err := s.AppendEvent(state.Event{
 			ID:        "evt-init",
 			Type:      "repo.initialized",
 			Actor:     "workctl",
 			CreatedAt: now,
 		}); err != nil {
+			return err
+		}
+		if err := s.SaveState(st); err != nil {
 			return err
 		}
 	}
