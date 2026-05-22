@@ -112,6 +112,49 @@ func TestRunGateWritesLogFile(t *testing.T) {
 	}
 }
 
+func TestRunGateEncodesWorkIDInLogFilename(t *testing.T) {
+	root := initializedRepo(t)
+
+	run, err := Run(root, "../W 001/slash", Command{Name: "go", Args: []string{"version"}})
+	if err != nil {
+		t.Fatalf("Run() error = %v", err)
+	}
+
+	if !strings.HasPrefix(run.OutputPath, ".workctl/logs/gate-") {
+		t.Fatalf("OutputPath = %q, want gate log path", run.OutputPath)
+	}
+	if strings.Contains(run.OutputPath, "..") {
+		t.Fatalf("OutputPath = %q, want encoded path without traversal", run.OutputPath)
+	}
+
+	logsDir := filepath.Join(root, ".workctl", "logs")
+	fullPath := filepath.Join(root, filepath.FromSlash(run.OutputPath))
+	rel, err := filepath.Rel(logsDir, fullPath)
+	if err != nil {
+		t.Fatalf("Rel() error = %v", err)
+	}
+	if rel == "." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || rel == ".." || filepath.IsAbs(rel) {
+		t.Fatalf("OutputPath = %q escapes logs dir", run.OutputPath)
+	}
+
+	if _, err := os.Stat(fullPath); err != nil {
+		t.Fatalf("Stat(%q) error = %v", fullPath, err)
+	}
+}
+
+func TestCommandStringQuotesAmbiguousArgs(t *testing.T) {
+	cmd := Command{Name: "go", Args: []string{"test", "./..."}}
+	if got := commandString(cmd); got != "go test ./..." {
+		t.Fatalf("commandString() = %q, want go test ./...", got)
+	}
+
+	cmd = Command{Name: "tool", Args: []string{"two words", "", "quote\"here", "plain"}}
+	want := `tool "two words" "" "quote\"here" plain`
+	if got := commandString(cmd); got != want {
+		t.Fatalf("commandString() = %q, want %q", got, want)
+	}
+}
+
 func initializedRepo(t *testing.T) string {
 	t.Helper()
 	root := testutil.TempRepo(t)

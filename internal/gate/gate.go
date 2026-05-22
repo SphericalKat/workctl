@@ -1,11 +1,13 @@
 package gate
 
 import (
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -39,8 +41,13 @@ func Run(root string, workID string, cmd Command) (state.GateRun, error) {
 	}
 
 	started := time.Now().UTC()
-	outputPath := filepath.Join(".workctl", "logs", fmt.Sprintf("gate-%s-%s.log", workID, started.Format("20060102T150405.000000000Z")))
-	outputFullPath := filepath.Join(root, outputPath)
+	logsDir := filepath.Join(root, ".workctl", "logs")
+	outputName := fmt.Sprintf("gate-%s-%s.log", filenameWorkID(workID), started.Format("20060102T150405.000000000Z"))
+	outputFullPath := filepath.Join(logsDir, outputName)
+	if !pathWithinDir(logsDir, outputFullPath) {
+		return state.GateRun{}, fmt.Errorf("gate log path escapes logs dir")
+	}
+	outputPath := filepath.Join(".workctl", "logs", outputName)
 	output, err := os.Create(outputFullPath)
 	if err != nil {
 		return state.GateRun{}, fmt.Errorf("creating gate log: %w", err)
@@ -111,5 +118,61 @@ func Run(root string, workID string, cmd Command) (state.GateRun, error) {
 
 func commandString(cmd Command) string {
 	parts := append([]string{cmd.Name}, cmd.Args...)
+	for i, part := range parts {
+		parts[i] = quoteCommandPart(part)
+	}
 	return strings.Join(parts, " ")
+}
+
+func filenameWorkID(workID string) string {
+	if isSafeFilenameToken(workID) {
+		return workID
+	}
+	return "b64-" + base64.RawURLEncoding.EncodeToString([]byte(workID))
+}
+
+func isSafeFilenameToken(s string) bool {
+	if s == "" {
+		return false
+	}
+	for _, r := range s {
+		if r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '-' || r == '_' {
+			continue
+		}
+		return false
+	}
+	return true
+}
+
+func pathWithinDir(dir string, path string) bool {
+	rel, err := filepath.Rel(dir, path)
+	if err != nil {
+		return false
+	}
+	return rel != "." && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) && !filepath.IsAbs(rel)
+}
+
+func quoteCommandPart(part string) string {
+	if isSafeCommandPart(part) {
+		return part
+	}
+	return strconv.Quote(part)
+}
+
+func isSafeCommandPart(part string) bool {
+	if part == "" {
+		return false
+	}
+	for _, r := range part {
+		if r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' {
+			continue
+		}
+		switch r {
+		case '@', '%', '_', '+', '=', ':', ',', '.', '/', '-':
+			continue
+		default:
+			return false
+		}
+	}
+	return true
 }
