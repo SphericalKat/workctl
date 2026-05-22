@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -11,6 +12,7 @@ import (
 	"github.com/sphericalkat/workctl/internal/state"
 	"github.com/sphericalkat/workctl/internal/store"
 	"github.com/sphericalkat/workctl/internal/testutil"
+	"github.com/sphericalkat/workctl/internal/validate"
 )
 
 func TestRunPrintsHelpForNoArgs(t *testing.T) {
@@ -425,6 +427,57 @@ func TestRunContractRejectsUnknownSubcommand(t *testing.T) {
 	}
 }
 
+func TestRunValidateCommand(t *testing.T) {
+	root := testutil.TempRepo(t)
+	if err := initx.Run(root, initx.Options{}); err != nil {
+		t.Fatalf("init: %v", err)
+	}
+
+	code, stderr, stdout := runCLIWithOutput(root, "validate")
+
+	if code != 0 {
+		t.Fatalf("validate code = %d, want 0; stderr = %q", code, stderr)
+	}
+	if !strings.Contains(stdout, "Validation OK") {
+		t.Fatalf("validate output missing success: %q", stdout)
+	}
+
+	writeCLIState(t, root, func(st *state.State) {
+		st.Work = []state.WorkItem{
+			{ID: "W001", Kind: state.WorkImplementation, Role: state.RoleWorker, Status: state.WorkReady, Title: "Implementation", DependsOn: []string{"W404"}},
+		}
+	})
+
+	code, stderr, stdout = runCLIWithOutput(root, "validate")
+
+	if code != 1 {
+		t.Fatalf("validate code = %d, want 1; stdout = %q; stderr = %q", code, stdout, stderr)
+	}
+	if !strings.Contains(stdout, "work.dependency_unknown") {
+		t.Fatalf("validate output missing finding code: %q", stdout)
+	}
+}
+
+func TestRunValidateJSONCommand(t *testing.T) {
+	root := testutil.TempRepo(t)
+	if err := initx.Run(root, initx.Options{}); err != nil {
+		t.Fatalf("init: %v", err)
+	}
+
+	code, stderr, stdout := runCLIWithOutput(root, "validate", "--json")
+
+	if code != 0 {
+		t.Fatalf("validate --json code = %d, want 0; stderr = %q", code, stderr)
+	}
+	var result validate.Result
+	if err := json.Unmarshal([]byte(stdout), &result); err != nil {
+		t.Fatalf("validate --json output is not JSON: %v; output = %q", err, stdout)
+	}
+	if !result.OK {
+		t.Fatalf("validate --json OK = false, want true: %+v", result)
+	}
+}
+
 func TestRunAgentPromptPrintsHumanPrompt(t *testing.T) {
 	root := testutil.TempRepo(t)
 	if err := initx.Run(root, initx.Options{}); err != nil {
@@ -582,6 +635,10 @@ func TestRunRejectsUnexpectedPositionalArgs(t *testing.T) {
 			name: "agent prompt",
 			args: []string{"agent", "prompt", "--role", "coordinator", "extra"},
 		},
+		{
+			name: "validate",
+			args: []string{"validate", "extra"},
+		},
 	}
 
 	for _, tt := range tests {
@@ -627,4 +684,17 @@ func runCLIWithOutput(root string, args ...string) (int, string, string) {
 		Cwd:    root,
 	})
 	return code, stderr.String(), stdout.String()
+}
+
+func writeCLIState(t *testing.T, root string, mutate func(*state.State)) {
+	t.Helper()
+	s := store.New(root)
+	st, err := s.LoadState()
+	if err != nil {
+		t.Fatalf("LoadState() error = %v", err)
+	}
+	mutate(&st)
+	if err := s.SaveState(st); err != nil {
+		t.Fatalf("SaveState() error = %v", err)
+	}
 }

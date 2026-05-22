@@ -16,6 +16,7 @@ import (
 	"github.com/sphericalkat/workctl/internal/question"
 	"github.com/sphericalkat/workctl/internal/state"
 	"github.com/sphericalkat/workctl/internal/store"
+	"github.com/sphericalkat/workctl/internal/validate"
 	"github.com/sphericalkat/workctl/internal/work"
 )
 
@@ -72,10 +73,57 @@ func Run(cfg Config) int {
 		return runContract(cfg, cfg.Args[1:])
 	case "gate":
 		return runGate(cfg, cfg.Args[1:])
+	case "validate":
+		return runValidate(cfg, cfg.Args[1:])
 	default:
 		_, _ = fmt.Fprintf(cfg.Stderr, "workctl: unknown command %q\n", cfg.Args[0])
 		return 2
 	}
+}
+
+func runValidate(cfg Config, args []string) int {
+	fs := flag.NewFlagSet("validate", flag.ContinueOnError)
+	fs.SetOutput(cfg.Stderr)
+	jsonOut := fs.Bool("json", false, "")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	if rejectUnexpectedArgs(cfg, "workctl validate", fs.Args()) {
+		return 2
+	}
+
+	result, err := validate.Run(rootFromConfig(cfg))
+	if err != nil {
+		_, _ = fmt.Fprintf(cfg.Stderr, "workctl validate: %v\n", err)
+		return 2
+	}
+	if *jsonOut {
+		if err := writeJSON(cfg.Stdout, result); err != nil {
+			_, _ = fmt.Fprintf(cfg.Stderr, "workctl validate: %v\n", err)
+			return 2
+		}
+		if result.OK {
+			return 0
+		}
+		return 1
+	}
+
+	if result.OK {
+		writeLine(cfg.Stdout, "Validation OK")
+		return 0
+	}
+	for _, finding := range result.Findings {
+		target := finding.Target
+		if target == "" {
+			target = finding.WorkID
+		}
+		if target == "" {
+			writeLine(cfg.Stdout, "%s\t%s\t%s", finding.Severity, finding.Code, finding.Message)
+			continue
+		}
+		writeLine(cfg.Stdout, "%s\t%s\t%s\t%s", finding.Severity, finding.Code, target, finding.Message)
+	}
+	return 1
 }
 
 func runGate(cfg Config, args []string) int {
