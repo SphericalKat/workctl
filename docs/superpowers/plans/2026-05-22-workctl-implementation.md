@@ -2073,7 +2073,7 @@ git commit -m "test: cover end-to-end workctl flow"
 - Create: `docs/agent-protocol.md`
 - Modify: `docs/superpowers/plans/2026-05-22-workctl-implementation.md`
 
-- [ ] **Step 1: Write README**
+- [x] **Step 1: Write README**
 
 Create `README.md`:
 
@@ -2095,11 +2095,11 @@ workctl agent prompt --role coordinator
 Agents must use `workctl` commands to mutate state. They must not edit `.workctl/state.json` or `.workctl/events.jsonl` directly.
 ```
 
-- [ ] **Step 2: Write public protocol doc**
+- [x] **Step 2: Write public protocol doc**
 
 Create `docs/agent-protocol.md` by copying the generated protocol content into a repository-visible document for humans.
 
-- [ ] **Step 3: Run verification**
+- [x] **Step 3: Run verification**
 
 Run:
 
@@ -2115,7 +2115,13 @@ Expected:
 - `go test -race ./...`: PASS
 - `go run ./cmd/workctl --help`: prints help and exits 0
 
-- [ ] **Step 4: Commit docs**
+Verified on 2026-05-22:
+
+- `go test ./...`: PASS
+- `go test -race ./...`: PASS
+- `go run ./cmd/workctl --help`: printed help and exited 0
+
+- [x] **Step 4: Commit docs**
 
 ```bash
 git add README.md docs/agent-protocol.md docs/superpowers/plans/2026-05-22-workctl-implementation.md
