@@ -2,6 +2,7 @@ package reconcile
 
 import (
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/sphericalkat/workctl/internal/state"
@@ -35,15 +36,25 @@ func Run(root string) (Summary, error) {
 	nowText := now.Format(time.RFC3339)
 	summary := Summary{}
 	done := doneWork(st.Work)
+	questions := blockerStatuses(st.Questions)
+	approvals := approvalStatuses(st.Approvals)
 
 	for i := range st.Work {
 		item := &st.Work[i]
 		switch item.Status {
-		case state.WorkPending:
+		case state.WorkPending, state.WorkBlockedOnQuestion, state.WorkBlockedOnApproval:
+			originalStatus := item.Status
+			originalBlockers := len(item.BlockedBy)
+			item.BlockedBy = unresolvedBlockers(item.Status, item.BlockedBy, questions, approvals)
 			if len(item.BlockedBy) == 0 && dependenciesDone(item.DependsOn, done) {
 				item.Status = state.WorkReady
 				item.UpdatedAt = nowText
 				summary.Ready++
+			} else if isBlocked(originalStatus) && len(item.BlockedBy) == 0 {
+				item.Status = state.WorkPending
+				item.UpdatedAt = nowText
+			} else if originalBlockers != len(item.BlockedBy) {
+				item.UpdatedAt = nowText
 			}
 		case state.WorkClaimed:
 			if claimExpired(*item, now) {
@@ -97,6 +108,56 @@ func doneWork(items []state.WorkItem) map[string]bool {
 	return done
 }
 
+func blockerStatuses(questions []state.Question) map[string]bool {
+	statuses := make(map[string]bool, len(questions))
+	for _, question := range questions {
+		statuses[question.ID] = question.Status == "answered"
+	}
+	return statuses
+}
+
+func approvalStatuses(approvals []state.Approval) map[string]bool {
+	statuses := make(map[string]bool, len(approvals))
+	for _, approval := range approvals {
+		statuses[approval.ID] = approval.Status == "answered"
+	}
+	return statuses
+}
+
+func unresolvedBlockers(status state.WorkStatus, blockers []string, questions map[string]bool, approvals map[string]bool) []string {
+	if len(blockers) == 0 {
+		return blockers
+	}
+	unresolved := make([]string, 0, len(blockers))
+	for _, blocker := range blockers {
+		if blockerResolved(status, blocker, questions, approvals) {
+			continue
+		}
+		unresolved = append(unresolved, blocker)
+	}
+	return unresolved
+}
+
+func blockerResolved(status state.WorkStatus, blocker string, questions map[string]bool, approvals map[string]bool) bool {
+	if strings.HasPrefix(blocker, "question:") {
+		return questions[strings.TrimPrefix(blocker, "question:")]
+	}
+	if strings.HasPrefix(blocker, "approval:") {
+		return approvals[strings.TrimPrefix(blocker, "approval:")]
+	}
+	if answered, ok := questions[blocker]; ok && (status == state.WorkBlockedOnQuestion || status == state.WorkPending) {
+		return answered
+	}
+	if answered, ok := approvals[blocker]; ok && (status == state.WorkBlockedOnApproval || status == state.WorkPending) {
+		return answered
+	}
+	return false
+}
+
+func isBlocked(status state.WorkStatus) bool {
+	return status == state.WorkBlockedOnQuestion || status == state.WorkBlockedOnApproval
+}
+
 func dependenciesDone(dependsOn []string, done map[string]bool) bool {
 	for _, id := range dependsOn {
 		if !done[id] {
@@ -134,7 +195,7 @@ func contractImpactEvents(items []state.WorkItem, events []state.Event, createdA
 			if !consumes(item, contractID) {
 				continue
 			}
-			key := contractID + "\x00" + item.ID
+			key := impactKey(contractID, item.ID, evt.ID)
 			if emitted[key] || seen[key] {
 				continue
 			}
@@ -146,9 +207,10 @@ func contractImpactEvents(items []state.WorkItem, events []state.Event, createdA
 				WorkID:    item.ID,
 				CreatedAt: createdAt,
 				Payload: map[string]any{
-					"contract_id": contractID,
-					"summary":     summary,
-					"work_id":     item.ID,
+					"change_event_id": evt.ID,
+					"contract_id":     contractID,
+					"summary":         summary,
+					"work_id":         item.ID,
 				},
 			})
 		}
@@ -166,9 +228,14 @@ func emittedImpacts(events []state.Event) map[string]bool {
 		if !ok || contractID == "" {
 			continue
 		}
-		emitted[contractID+"\x00"+evt.WorkID] = true
+		changeEventID, _ := evt.Payload["change_event_id"].(string)
+		emitted[impactKey(contractID, evt.WorkID, changeEventID)] = true
 	}
 	return emitted
+}
+
+func impactKey(contractID string, workID string, changeEventID string) string {
+	return contractID + "\x00" + workID + "\x00" + changeEventID
 }
 
 func consumes(item state.WorkItem, contractID string) bool {

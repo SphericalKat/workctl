@@ -61,6 +61,65 @@ func TestReconcileLeavesDependentWorkPendingUntilDepsDone(t *testing.T) {
 	}
 }
 
+func TestReconcileUnblocksAnsweredQuestionsWhenDepsDone(t *testing.T) {
+	root := initializedRepo(t)
+	writeState(t, root, func(st *state.State) {
+		st.Questions = []state.Question{
+			{ID: "q-1", WorkID: "W002", Status: "answered", Answer: "Use repo-local state"},
+			{ID: "q-2", WorkID: "W002", Status: "answered", Answer: "Keep the current scope"},
+		}
+		st.Work = []state.WorkItem{
+			{ID: "W001", Kind: state.WorkImplementation, Role: state.RoleWorker, Status: state.WorkDone, Title: "Dependency"},
+			{ID: "W002", Kind: state.WorkImplementation, Role: state.RoleWorker, Status: state.WorkBlockedOnQuestion, Title: "Blocked", DependsOn: []string{"W001"}, BlockedBy: []string{"q-1", "question:q-2"}},
+		}
+	})
+
+	summary, err := Run(root)
+
+	if err != nil {
+		t.Fatalf("Run() error = %v", err)
+	}
+	if summary.Ready != 1 {
+		t.Fatalf("summary.Ready = %d, want 1", summary.Ready)
+	}
+	item := loadWork(t, root, "W002")
+	if item.Status != state.WorkReady {
+		t.Fatalf("status = %q, want %q", item.Status, state.WorkReady)
+	}
+	if len(item.BlockedBy) != 0 {
+		t.Fatalf("BlockedBy = %+v, want empty", item.BlockedBy)
+	}
+}
+
+func TestReconcileUnblocksAnsweredApprovalsWhenDepsDone(t *testing.T) {
+	root := initializedRepo(t)
+	writeState(t, root, func(st *state.State) {
+		st.Approvals = []state.Approval{
+			{ID: "approval-1", Type: "plan_approval", Status: "answered", Answer: "approve"},
+		}
+		st.Work = []state.WorkItem{
+			{ID: "W001", Kind: state.WorkImplementation, Role: state.RoleWorker, Status: state.WorkDone, Title: "Dependency"},
+			{ID: "W002", Kind: state.WorkImplementation, Role: state.RoleWorker, Status: state.WorkBlockedOnApproval, Title: "Blocked", DependsOn: []string{"W001"}, BlockedBy: []string{"approval:approval-1"}},
+		}
+	})
+
+	summary, err := Run(root)
+
+	if err != nil {
+		t.Fatalf("Run() error = %v", err)
+	}
+	if summary.Ready != 1 {
+		t.Fatalf("summary.Ready = %d, want 1", summary.Ready)
+	}
+	item := loadWork(t, root, "W002")
+	if item.Status != state.WorkReady {
+		t.Fatalf("status = %q, want %q", item.Status, state.WorkReady)
+	}
+	if len(item.BlockedBy) != 0 {
+		t.Fatalf("BlockedBy = %+v, want empty", item.BlockedBy)
+	}
+}
+
 func TestReconcileSweepsExpiredClaims(t *testing.T) {
 	root := initializedRepo(t)
 	claimedAt := time.Now().UTC().Add(-2 * time.Hour).Format(time.RFC3339)
@@ -129,6 +188,57 @@ func TestReconcileMarksContractConsumersImpacted(t *testing.T) {
 	}
 	if !hasImpactedEvent(t, root, "api:v1", "W002") {
 		t.Fatal("expected contract.impacted event for W002")
+	}
+}
+
+func TestReconcileEmitsImpactForRepeatedContractChanges(t *testing.T) {
+	root := initializedRepo(t)
+	writeState(t, root, func(st *state.State) {
+		st.Work = []state.WorkItem{
+			{ID: "W001", Kind: state.WorkIntegration, Role: state.RoleWorker, Status: state.WorkReady, Title: "Consumer", Consumes: []string{"api:v1"}},
+		}
+	})
+	appendEvent(t, root, state.Event{
+		ID:        "evt-contract.changed-api-v1-1",
+		Type:      "contract.changed",
+		Actor:     "workctl",
+		CreatedAt: time.Now().UTC().Format(time.RFC3339),
+		Payload: map[string]any{
+			"contract_id": "api:v1",
+			"summary":     "Changed response shape",
+		},
+	})
+	if _, err := Run(root); err != nil {
+		t.Fatalf("first Run() error = %v", err)
+	}
+	appendEvent(t, root, state.Event{
+		ID:        "evt-contract.changed-api-v1-2",
+		Type:      "contract.changed",
+		Actor:     "workctl",
+		CreatedAt: time.Now().UTC().Format(time.RFC3339),
+		Payload: map[string]any{
+			"contract_id": "api:v1",
+			"summary":     "Changed request validation",
+		},
+	})
+
+	summary, err := Run(root)
+
+	if err != nil {
+		t.Fatalf("second Run() error = %v", err)
+	}
+	if len(summary.Impacted) != 1 || summary.Impacted[0] != "W001" {
+		t.Fatalf("summary.Impacted = %+v, want [W001]", summary.Impacted)
+	}
+	events := impactedEvents(t, root, "api:v1", "W001")
+	if len(events) != 2 {
+		t.Fatalf("impacted event count = %d, want 2", len(events))
+	}
+	if events[1].Payload["summary"] != "Changed request validation" {
+		t.Fatalf("second impact summary = %q, want %q", events[1].Payload["summary"], "Changed request validation")
+	}
+	if events[1].Payload["change_event_id"] != "evt-contract.changed-api-v1-2" {
+		t.Fatalf("second impact change_event_id = %q, want %q", events[1].Payload["change_event_id"], "evt-contract.changed-api-v1-2")
 	}
 }
 
@@ -202,4 +312,19 @@ func hasImpactedEvent(t *testing.T, root string, contractID string, workID strin
 		}
 	}
 	return false
+}
+
+func impactedEvents(t *testing.T, root string, contractID string, workID string) []state.Event {
+	t.Helper()
+	events, err := store.New(root).LoadEvents()
+	if err != nil {
+		t.Fatalf("LoadEvents() error = %v", err)
+	}
+	var impacted []state.Event
+	for _, evt := range events {
+		if evt.Type == "contract.impacted" && evt.WorkID == workID && evt.Payload["contract_id"] == contractID {
+			impacted = append(impacted, evt)
+		}
+	}
+	return impacted
 }
