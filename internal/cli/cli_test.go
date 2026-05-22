@@ -572,6 +572,73 @@ func TestRunWorkUpdateRejectsDoneStatus(t *testing.T) {
 	}
 }
 
+func TestRunWorkUpdateCannotClearDependenciesAndReadyInSameCommand(t *testing.T) {
+	root := testutil.TempRepo(t)
+	if err := initx.Run(root, initx.Options{}); err != nil {
+		t.Fatalf("init: %v", err)
+	}
+	if code, stderr := runCLI(root, "work", "create", "--id", "W000", "--kind", "implementation", "--role", "worker", "--title", "dependency"); code != 0 {
+		t.Fatalf("dependency create code = %d, want 0; stderr = %q", code, stderr)
+	}
+	if code, stderr := runCLI(root, "work", "create", "--id", "W001", "--kind", "implementation", "--role", "worker", "--title", "dependent", "--depends-on", "W000"); code != 0 {
+		t.Fatalf("dependent create code = %d, want 0; stderr = %q", code, stderr)
+	}
+
+	code, stderr := runCLI(root, "work", "update", "W001", "--status", "ready", "--depends-on", "")
+
+	if code != 1 {
+		t.Fatalf("work update code = %d, want 1; stderr = %q", code, stderr)
+	}
+	if !strings.Contains(stderr, "cannot combine lifecycle-critical edits with status") {
+		t.Fatalf("stderr missing lifecycle-critical status error: %q", stderr)
+	}
+	st, err := store.New(root).LoadState()
+	if err != nil {
+		t.Fatalf("LoadState() error = %v", err)
+	}
+	item := st.Work[1]
+	if item.Status != state.WorkPending {
+		t.Fatalf("status = %q, want pending", item.Status)
+	}
+	assertStrings(t, item.DependsOn, []string{"W000"})
+
+	nextCode, nextErr, nextOut := runCLIWithOutput(root, "work", "next", "--role", "worker", "--json")
+	if nextCode != 0 {
+		t.Fatalf("work next code = %d, want 0; stderr = %q", nextCode, nextErr)
+	}
+	if strings.Contains(nextOut, "W001") {
+		t.Fatalf("work next returned dependency-blocked work: %q", nextOut)
+	}
+}
+
+func TestRunWorkUpdateCannotClearGateAndReadyInSameCommand(t *testing.T) {
+	root := testutil.TempRepo(t)
+	if err := initx.Run(root, initx.Options{}); err != nil {
+		t.Fatalf("init: %v", err)
+	}
+	if code, stderr := runCLI(root, "work", "create", "--id", "W001", "--kind", "implementation", "--role", "worker", "--title", "gated", "--gate", "false"); code != 0 {
+		t.Fatalf("work create code = %d, want 0; stderr = %q", code, stderr)
+	}
+
+	code, stderr := runCLI(root, "work", "update", "W001", "--status", "ready", "--gate", "")
+
+	if code != 1 {
+		t.Fatalf("work update code = %d, want 1; stderr = %q", code, stderr)
+	}
+	if !strings.Contains(stderr, "cannot combine lifecycle-critical edits with status") {
+		t.Fatalf("stderr missing lifecycle-critical status error: %q", stderr)
+	}
+	st, err := store.New(root).LoadState()
+	if err != nil {
+		t.Fatalf("LoadState() error = %v", err)
+	}
+	item := st.Work[0]
+	if item.Status != state.WorkPending {
+		t.Fatalf("status = %q, want pending", item.Status)
+	}
+	assertStrings(t, item.Gates, []string{"false"})
+}
+
 func TestRunWorkUpdateCannotClearBlockerAndSubmit(t *testing.T) {
 	root := testutil.TempRepo(t)
 	if err := initx.Run(root, initx.Options{}); err != nil {
@@ -591,8 +658,8 @@ func TestRunWorkUpdateCannotClearBlockerAndSubmit(t *testing.T) {
 	if code != 1 {
 		t.Fatalf("work update code = %d, want 1; stderr = %q", code, stderr)
 	}
-	if !strings.Contains(stderr, "unresolved blockers") {
-		t.Fatalf("stderr missing unresolved blocker error: %q", stderr)
+	if !strings.Contains(stderr, "cannot combine lifecycle-critical edits with status") {
+		t.Fatalf("stderr missing lifecycle-critical status error: %q", stderr)
 	}
 	code, stderr = runCLI(root, "work", "submit", "W001", "--evidence-type", "note", "--summary", "done")
 	if code != 1 {

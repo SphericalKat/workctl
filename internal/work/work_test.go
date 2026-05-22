@@ -83,7 +83,6 @@ func TestUpdateWorkItemReplacesPlannerFields(t *testing.T) {
 	})
 
 	err := Update(root, "W001", UpdateInput{
-		Status:          stringPtr(string(state.WorkReady)),
 		Title:           stringPtr("Implement updated work"),
 		Kind:            stringPtr(string(state.WorkIntegration)),
 		Role:            stringPtr(string(state.RoleReviewer)),
@@ -98,6 +97,9 @@ func TestUpdateWorkItemReplacesPlannerFields(t *testing.T) {
 
 	if err != nil {
 		t.Fatalf("Update() error = %v", err)
+	}
+	if err := Update(root, "W001", UpdateInput{Status: stringPtr(string(state.WorkReady))}); err != nil {
+		t.Fatalf("Update() ready error = %v", err)
 	}
 	st, err := store.New(root).LoadState()
 	if err != nil {

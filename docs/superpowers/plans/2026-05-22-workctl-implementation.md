@@ -22,6 +22,8 @@
 
 **Remaining invariant hardening note, 2026-05-22:** `work update` now treats `depends_on`, `blocked_by`, and `gates` as planner-time lifecycle requirements that can only be edited while work is `pending` or unclaimed `ready`; claimed, blocked, active, submitted, and done work cannot erase those requirements through generic updates. `work next` filters hand-edited ready work with unsafe file paths, question answers must match declared options, and validation catches invalid work kind or role values.
 
+**Final update bypass hardening note, 2026-05-22:** `work update` rejects commands that combine lifecycle-critical list edits for `depends_on`, `blocked_by`, or `gates` with status moves into `ready`, `claimed`, `planning`, `implementing`, `verifying`, `needs_review`, or `done`, so requirements cannot be erased and made executable in a single update.
+
 **Tech Stack:** Go 1.24+, standard library only for product code, JSON state, JSONL event log, YAML-like config emitted as plain text but parsed through a minimal internal parser.
 
 ---

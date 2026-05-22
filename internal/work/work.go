@@ -64,6 +64,9 @@ func Update(root string, id string, in UpdateInput) error {
 		if i < 0 {
 			return fmt.Errorf("work item %q not found", id)
 		}
+		if err := rejectLifecycleCriticalEditWithStatus(st.Work[i], in); err != nil {
+			return err
+		}
 		originalStatus := st.Work[i].Status
 		candidate := st.Work[i]
 		if in.Status != nil {
@@ -322,6 +325,18 @@ func lifecycleCriticalEditsAllowed(original state.WorkItem, in UpdateInput) erro
 		return fmt.Errorf("work item %q cannot edit blocked_by after status %q while unresolved blockers may be required", original.ID, original.Status)
 	}
 	return fmt.Errorf("work item %q cannot edit gates after status %q because completion requirements are fixed", original.ID, original.Status)
+}
+
+func rejectLifecycleCriticalEditWithStatus(original state.WorkItem, in UpdateInput) error {
+	if in.Status == nil || (in.DependsOn == nil && in.BlockedBy == nil && in.Gates == nil) {
+		return nil
+	}
+	switch state.WorkStatus(*in.Status) {
+	case state.WorkReady, state.WorkClaimed, state.WorkPlanning, state.WorkImplementing, state.WorkVerifying, state.WorkNeedsReview, state.WorkDone:
+		return fmt.Errorf("work item %q cannot combine lifecycle-critical edits with status %q", original.ID, *in.Status)
+	default:
+		return nil
+	}
 }
 
 func findWorkIndex(st state.State, id string) int {
