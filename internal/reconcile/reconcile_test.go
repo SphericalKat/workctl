@@ -61,6 +61,28 @@ func TestReconcileLeavesDependentWorkPendingUntilDepsDone(t *testing.T) {
 	}
 }
 
+func TestReconcileDemotesReadyWorkWithIncompleteDependencies(t *testing.T) {
+	root := initializedRepo(t)
+	writeState(t, root, func(st *state.State) {
+		st.Work = []state.WorkItem{
+			{ID: "W001", Kind: state.WorkImplementation, Role: state.RoleWorker, Status: state.WorkReady, Title: "Dependency"},
+			{ID: "W002", Kind: state.WorkImplementation, Role: state.RoleWorker, Status: state.WorkReady, Title: "Dependent", DependsOn: []string{"W001"}},
+		}
+	})
+
+	summary, err := Run(root)
+
+	if err != nil {
+		t.Fatalf("Run() error = %v", err)
+	}
+	if summary.Ready != 0 {
+		t.Fatalf("summary.Ready = %d, want 0", summary.Ready)
+	}
+	if item := loadWork(t, root, "W002"); item.Status != state.WorkPending {
+		t.Fatalf("dependent status = %q, want %q", item.Status, state.WorkPending)
+	}
+}
+
 func TestReconcileUnblocksAnsweredQuestionsWhenDepsDone(t *testing.T) {
 	root := initializedRepo(t)
 	writeState(t, root, func(st *state.State) {

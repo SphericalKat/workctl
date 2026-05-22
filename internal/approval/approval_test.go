@@ -32,6 +32,37 @@ func TestApprovalCreateReturnsGeneratedID(t *testing.T) {
 	}
 }
 
+func TestApprovalCreateRejectsDuplicateID(t *testing.T) {
+	root := testutil.TempRepo(t)
+	if err := initx.Run(root, initx.Options{}); err != nil {
+		t.Fatalf("init: %v", err)
+	}
+	if _, err := Create(root, state.Approval{
+		ID:    "a1",
+		Type:  "plan_approval",
+		Title: "Approve plan",
+	}); err != nil {
+		t.Fatalf("Create() first error = %v", err)
+	}
+
+	_, err := Create(root, state.Approval{
+		ID:    "a1",
+		Type:  "scope_approval",
+		Title: "Approve scope",
+	})
+
+	if err == nil {
+		t.Fatal("Create() duplicate error = nil, want error")
+	}
+	st, err := store.New(root).LoadState()
+	if err != nil {
+		t.Fatalf("LoadState() error = %v", err)
+	}
+	if len(st.Approvals) != 1 {
+		t.Fatalf("Approvals length = %d, want 1", len(st.Approvals))
+	}
+}
+
 func TestApprovalAnswerRecordsApprovalChoice(t *testing.T) {
 	root := testutil.TempRepo(t)
 	if err := initx.Run(root, initx.Options{}); err != nil {

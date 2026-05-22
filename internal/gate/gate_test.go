@@ -91,6 +91,33 @@ func TestRunGateRecordsFailingCommand(t *testing.T) {
 	}
 }
 
+func TestRunGateFailureReturnsReviewStatesToImplementing(t *testing.T) {
+	for _, status := range []state.WorkStatus{state.WorkVerifying, state.WorkNeedsReview} {
+		t.Run(string(status), func(t *testing.T) {
+			root := initializedRepo(t)
+			writeGateState(t, root, func(st *state.State) {
+				st.Work = append(st.Work, state.WorkItem{ID: "W001", Kind: state.WorkImplementation, Role: state.RoleWorker, Status: status, Title: "Gate work"})
+			})
+
+			run, err := Run(root, "W001", Command{Name: "go", Args: []string{"test", "./does-not-exist"}})
+
+			if err != nil {
+				t.Fatalf("Run() error = %v", err)
+			}
+			if run.Status != "failed" {
+				t.Fatalf("Status = %q, want failed", run.Status)
+			}
+			st, err := store.New(root).LoadState()
+			if err != nil {
+				t.Fatalf("LoadState() error = %v", err)
+			}
+			if st.Work[0].Status != state.WorkImplementing {
+				t.Fatalf("Work.Status = %q, want %q", st.Work[0].Status, state.WorkImplementing)
+			}
+		})
+	}
+}
+
 func TestRunGateWritesLogFile(t *testing.T) {
 	root := initializedRepo(t)
 	addWork(t, root, "W001")
@@ -189,6 +216,19 @@ func addWork(t *testing.T, root string, id string) {
 		t.Fatalf("LoadState() error = %v", err)
 	}
 	st.Work = append(st.Work, state.WorkItem{ID: id, Kind: state.WorkImplementation, Role: state.RoleWorker, Status: state.WorkReady, Title: "Gate work"})
+	if err := s.SaveState(st); err != nil {
+		t.Fatalf("SaveState() error = %v", err)
+	}
+}
+
+func writeGateState(t *testing.T, root string, mutate func(*state.State)) {
+	t.Helper()
+	s := store.New(root)
+	st, err := s.LoadState()
+	if err != nil {
+		t.Fatalf("LoadState() error = %v", err)
+	}
+	mutate(&st)
 	if err := s.SaveState(st); err != nil {
 		t.Fatalf("SaveState() error = %v", err)
 	}

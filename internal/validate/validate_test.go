@@ -49,6 +49,53 @@ func TestValidateFailsUnknownWorkDependency(t *testing.T) {
 	}
 }
 
+func TestValidateFailsExecutableWorkWithIncompleteDependencies(t *testing.T) {
+	for _, status := range []state.WorkStatus{state.WorkReady, state.WorkClaimed, state.WorkPlanning, state.WorkImplementing, state.WorkVerifying, state.WorkNeedsReview} {
+		t.Run(string(status), func(t *testing.T) {
+			root := initializedRepo(t)
+			writeState(t, root, func(st *state.State) {
+				st.Work = []state.WorkItem{
+					{ID: "W000", Kind: state.WorkImplementation, Role: state.RoleWorker, Status: state.WorkReady, Title: "Dependency"},
+					{ID: "W001", Kind: state.WorkImplementation, Role: state.RoleWorker, Status: status, Title: "Dependent", DependsOn: []string{"W000"}},
+				}
+			})
+
+			result, err := Run(root)
+
+			if err != nil {
+				t.Fatalf("Run() error = %v", err)
+			}
+			if result.OK {
+				t.Fatal("Run() OK = true, want false")
+			}
+			if !hasFinding(result.Findings, "work.dependency_incomplete", "W001") {
+				t.Fatalf("Findings missing incomplete dependency error: %+v", result.Findings)
+			}
+		})
+	}
+}
+
+func TestValidateFailsQuestionWithUnknownWorkID(t *testing.T) {
+	root := initializedRepo(t)
+	writeState(t, root, func(st *state.State) {
+		st.Questions = []state.Question{
+			{ID: "q-1", WorkID: "W404", Status: "pending", Prompt: "Which path?"},
+		}
+	})
+
+	result, err := Run(root)
+
+	if err != nil {
+		t.Fatalf("Run() error = %v", err)
+	}
+	if result.OK {
+		t.Fatal("Run() OK = true, want false")
+	}
+	if !hasFinding(result.Findings, "question.work_unknown", "q-1") {
+		t.Fatalf("Findings missing unknown question work error: %+v", result.Findings)
+	}
+}
+
 func TestValidatePassesQuestionBlockedWorkAfterQuestionCreate(t *testing.T) {
 	root := initializedRepo(t)
 	writeState(t, root, func(st *state.State) {
@@ -603,6 +650,28 @@ func TestValidateRequiresPositiveAnsweredScopeAndPlanApprovals(t *testing.T) {
 	}
 	if !result.OK {
 		t.Fatalf("Run() OK = false, want true: %+v", result.Findings)
+	}
+}
+
+func TestValidateFailsDuplicateApprovalIDs(t *testing.T) {
+	root := initializedRepo(t)
+	writeState(t, root, func(st *state.State) {
+		st.Approvals = []state.Approval{
+			{ID: "approval-1", Type: "scope_approval", Status: "pending"},
+			{ID: "approval-1", Type: "plan_approval", Status: "pending"},
+		}
+	})
+
+	result, err := Run(root)
+
+	if err != nil {
+		t.Fatalf("Run() error = %v", err)
+	}
+	if result.OK {
+		t.Fatal("Run() OK = true, want false")
+	}
+	if !hasFinding(result.Findings, "approval.id_duplicate", "approval-1") {
+		t.Fatalf("Findings missing duplicate approval error: %+v", result.Findings)
 	}
 }
 

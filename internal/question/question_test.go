@@ -68,6 +68,42 @@ func TestQuestionCreateRejectsUnknownWorkID(t *testing.T) {
 	}
 }
 
+func TestQuestionCreateRejectsTerminalWorkID(t *testing.T) {
+	for _, status := range []state.WorkStatus{state.WorkDone, state.WorkFailed, state.WorkAbandoned} {
+		t.Run(string(status), func(t *testing.T) {
+			root := testutil.TempRepo(t)
+			if err := initx.Run(root, initx.Options{}); err != nil {
+				t.Fatalf("init: %v", err)
+			}
+			s := store.New(root)
+			st, err := s.LoadState()
+			if err != nil {
+				t.Fatalf("LoadState() error = %v", err)
+			}
+			st.Work = append(st.Work, state.WorkItem{ID: "w1", Status: status})
+			if err := s.SaveState(st); err != nil {
+				t.Fatalf("SaveState() error = %v", err)
+			}
+
+			err = Create(root, state.Question{ID: "q1", WorkID: "w1", Prompt: "Which path?", Kind: "clarification"})
+
+			if err == nil {
+				t.Fatal("Create() error = nil, want terminal work error")
+			}
+			st, err = s.LoadState()
+			if err != nil {
+				t.Fatalf("LoadState() error = %v", err)
+			}
+			if len(st.Questions) != 0 {
+				t.Fatalf("Questions length = %d, want 0", len(st.Questions))
+			}
+			if st.Work[0].Status != status {
+				t.Fatalf("Work.Status = %q, want unchanged %q", st.Work[0].Status, status)
+			}
+		})
+	}
+}
+
 func TestQuestionCreateAllocatesNextID(t *testing.T) {
 	root := testutil.TempRepo(t)
 	if err := initx.Run(root, initx.Options{}); err != nil {

@@ -22,7 +22,7 @@ By default, `workctl init` leaves `.workctl/` tracked by Git. Use `workctl init 
 
 Agents must use `workctl` commands to mutate state. They must not edit `.workctl/state.json` or `.workctl/events.jsonl` directly.
 
-State file paths are repo-local. Validation rejects absolute paths, `..` escapes, gate records for unknown work, and active work items with overlapping allowed write sets. Question and approval blockers are stored as `question:<id>` and `approval:<id>`; unprefixed blockers are work item IDs.
+State file paths are repo-local. Validation rejects absolute paths, `..` escapes, gate records for unknown work, duplicate approval IDs, questions that reference unknown work, executable work with incomplete dependencies, and active work items with overlapping allowed write sets. Question and approval blockers are stored as `question:<id>` and `approval:<id>`; unprefixed blockers are work item IDs.
 
 ## Common Commands
 
@@ -95,6 +95,8 @@ workctl contract changed contract-001 --summary "Provider behavior changed"
 ```
 
 Use `workctl work complete` to mark work `done`; `workctl work update --status done` is rejected so completion cannot bypass evidence or required gates.
+
+Terminal statuses cannot be used at creation time, and generic status updates cannot reopen `done`, `failed`, or `abandoned` work.
 
 ## Protocol
 

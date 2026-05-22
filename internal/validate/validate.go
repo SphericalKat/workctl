@@ -51,6 +51,7 @@ func (v *validator) run() {
 	v.approvals = approvalsByID(v.state.Approvals)
 	v.validateIntakePaths()
 	v.workIDs = v.validateWorkItems()
+	v.validateQuestions()
 	v.validateWorkReferences()
 	v.validateWorkCycles()
 	v.validateWorkFiles()
@@ -96,14 +97,27 @@ func (v *validator) validateWorkItems() map[string]bool {
 }
 
 func (v *validator) validateWorkReferences() {
+	done := doneWork(v.state.Work)
 	for _, item := range v.state.Work {
 		for _, dep := range item.DependsOn {
 			if !v.workIDs[dep] {
 				v.addWorkFinding("work.dependency_unknown", item.ID, fmt.Sprintf("work item %q depends on unknown work item %q", item.ID, dep))
+				continue
+			}
+			if statusRequiresDoneDependencies(item.Status) && !done[dep] {
+				v.addWorkFinding("work.dependency_incomplete", item.ID, fmt.Sprintf("work item %q is %q but dependency %q is not done", item.ID, item.Status, dep))
 			}
 		}
 		for _, blocker := range item.BlockedBy {
 			v.validateBlocker(item, blocker)
+		}
+	}
+}
+
+func (v *validator) validateQuestions() {
+	for _, question := range v.state.Questions {
+		if question.WorkID != "" && !v.workIDs[question.WorkID] {
+			v.addTargetFinding("question.work_unknown", question.ID, fmt.Sprintf("question %q references unknown work item %q", question.ID, question.WorkID))
 		}
 	}
 }
@@ -168,7 +182,14 @@ func (v *validator) validateIntakePaths() {
 }
 
 func (v *validator) validateApprovals() {
+	ids := map[string]bool{}
 	for _, approval := range v.state.Approvals {
+		if approval.ID != "" {
+			if ids[approval.ID] {
+				v.addTargetFinding("approval.id_duplicate", approval.ID, fmt.Sprintf("approval id %q is duplicated", approval.ID))
+			}
+			ids[approval.ID] = true
+		}
 		if !isRepoLocalPath(approval.Artifact) {
 			v.addTargetFinding("approval.artifact_path_invalid", approval.ID, fmt.Sprintf("approval %q artifact path %q is not repo-local", approval.ID, approval.Artifact))
 		}
@@ -510,6 +531,25 @@ func isPathLike(value string) bool {
 
 func activeWork(status state.WorkStatus) bool {
 	return status != state.WorkDone && status != state.WorkFailed && status != state.WorkAbandoned
+}
+
+func statusRequiresDoneDependencies(status state.WorkStatus) bool {
+	switch status {
+	case state.WorkReady, state.WorkClaimed, state.WorkPlanning, state.WorkImplementing, state.WorkVerifying, state.WorkNeedsReview:
+		return true
+	default:
+		return false
+	}
+}
+
+func doneWork(items []state.WorkItem) map[string]bool {
+	done := make(map[string]bool, len(items))
+	for _, item := range items {
+		if item.Status == state.WorkDone {
+			done[item.ID] = true
+		}
+	}
+	return done
 }
 
 func sortedWork(items []state.WorkItem) []state.WorkItem {

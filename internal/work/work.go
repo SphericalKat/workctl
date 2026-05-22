@@ -57,6 +57,9 @@ func Update(root string, id string, in UpdateInput) error {
 			if status == state.WorkDone {
 				return fmt.Errorf("work status %q must use work complete after evidence and required gates pass", status)
 			}
+			if status != st.Work[i].Status && !state.CanTransition(st.Work[i].Status, status) {
+				return fmt.Errorf("illegal work status transition %q -> %q", st.Work[i].Status, status)
+			}
 			st.Work[i].Status = status
 		}
 		if in.Title != nil {
@@ -117,8 +120,9 @@ func Next(root string, role state.Role) ([]state.WorkItem, error) {
 		return nil, err
 	}
 	var items []state.WorkItem
+	done := doneWork(st.Work)
 	for _, item := range st.Work {
-		if item.Role == role && item.Status == state.WorkReady {
+		if item.Role == role && item.Status == state.WorkReady && dependenciesDone(item.DependsOn, done) {
 			items = append(items, item)
 		}
 	}
@@ -139,6 +143,9 @@ func Claim(root string, id string, agent string) error {
 		}
 		if st.Work[i].Status != state.WorkReady {
 			return fmt.Errorf("work item %q is %q, not ready", id, st.Work[i].Status)
+		}
+		if !dependenciesDone(st.Work[i].DependsOn, doneWork(st.Work)) {
+			return fmt.Errorf("work item %q has incomplete dependencies", id)
 		}
 		st.Work[i].Status = state.WorkClaimed
 		st.Work[i].ClaimedBy = agent
@@ -256,6 +263,9 @@ func validateWorkItem(item state.WorkItem) error {
 	if !validStatus(item.Status) {
 		return fmt.Errorf("invalid work status %q", item.Status)
 	}
+	if isTerminalStatus(item.Status) {
+		return fmt.Errorf("work status %q cannot be used at creation", item.Status)
+	}
 	return nil
 }
 
@@ -293,6 +303,29 @@ func findWorkIndex(st state.State, id string) int {
 		}
 	}
 	return -1
+}
+
+func doneWork(items []state.WorkItem) map[string]bool {
+	done := make(map[string]bool, len(items))
+	for _, item := range items {
+		if item.Status == state.WorkDone {
+			done[item.ID] = true
+		}
+	}
+	return done
+}
+
+func dependenciesDone(dependsOn []string, done map[string]bool) bool {
+	for _, id := range dependsOn {
+		if !done[id] {
+			return false
+		}
+	}
+	return true
+}
+
+func isTerminalStatus(status state.WorkStatus) bool {
+	return status == state.WorkDone || status == state.WorkFailed || status == state.WorkAbandoned
 }
 
 func canSubmit(status state.WorkStatus) bool {

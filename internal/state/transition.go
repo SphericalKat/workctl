@@ -8,8 +8,10 @@ var allowedTransitions = map[WorkStatus]map[WorkStatus]bool{
 		WorkAbandoned:         true,
 	},
 	WorkReady: {
-		WorkClaimed:   true,
-		WorkAbandoned: true,
+		WorkPending:           true,
+		WorkClaimed:           true,
+		WorkBlockedOnQuestion: true,
+		WorkAbandoned:         true,
 	},
 	WorkClaimed: {
 		WorkPlanning:          true,
@@ -52,10 +54,6 @@ var allowedTransitions = map[WorkStatus]map[WorkStatus]bool{
 		WorkImplementing:      true,
 		WorkBlockedOnQuestion: true,
 		WorkFailed:            true,
-	},
-	WorkFailed: {
-		WorkReady:     true,
-		WorkAbandoned: true,
 	},
 }
 

@@ -41,6 +41,26 @@ func TestCreateWorkItemPersistsPendingWork(t *testing.T) {
 	}
 }
 
+func TestCreateRejectsTerminalStatus(t *testing.T) {
+	for _, status := range []state.WorkStatus{state.WorkDone, state.WorkFailed, state.WorkAbandoned} {
+		t.Run(string(status), func(t *testing.T) {
+			root := initializedRepo(t)
+
+			err := Create(root, state.WorkItem{
+				ID:     "W001",
+				Kind:   state.WorkImplementation,
+				Role:   state.RoleWorker,
+				Status: status,
+				Title:  "Terminal at creation",
+			})
+
+			if err == nil {
+				t.Fatal("Create() error = nil, want terminal status error")
+			}
+		})
+	}
+}
+
 func TestUpdateWorkItemReplacesPlannerFields(t *testing.T) {
 	root := initializedRepo(t)
 	if err := Create(root, state.WorkItem{
@@ -98,6 +118,58 @@ func TestUpdateWorkItemReplacesPlannerFields(t *testing.T) {
 	}
 }
 
+func TestUpdateRejectsIllegalStatusTransition(t *testing.T) {
+	root := initializedRepo(t)
+	if err := Create(root, state.WorkItem{
+		ID:     "W001",
+		Kind:   state.WorkImplementation,
+		Role:   state.RoleWorker,
+		Status: state.WorkReady,
+		Title:  "Ready work",
+	}); err != nil {
+		t.Fatalf("Create() error = %v", err)
+	}
+
+	err := Update(root, "W001", UpdateInput{Status: stringPtr(string(state.WorkDone))})
+
+	if err == nil {
+		t.Fatal("Update() error = nil, want illegal transition error")
+	}
+	st, err := store.New(root).LoadState()
+	if err != nil {
+		t.Fatalf("LoadState() error = %v", err)
+	}
+	if item := findWork(t, st, "W001"); item.Status != state.WorkReady {
+		t.Fatalf("status = %q, want unchanged ready", item.Status)
+	}
+}
+
+func TestUpdateRejectsTerminalReopen(t *testing.T) {
+	for _, from := range []state.WorkStatus{state.WorkDone, state.WorkFailed, state.WorkAbandoned} {
+		t.Run(string(from), func(t *testing.T) {
+			root := initializedRepo(t)
+			writeState(t, root, func(st *state.State) {
+				st.Work = []state.WorkItem{
+					{ID: "W001", Kind: state.WorkImplementation, Role: state.RoleWorker, Status: from, Title: "Terminal work"},
+				}
+			})
+
+			err := Update(root, "W001", UpdateInput{Status: stringPtr(string(state.WorkReady))})
+
+			if err == nil {
+				t.Fatal("Update() error = nil, want terminal reopen error")
+			}
+			st, err := store.New(root).LoadState()
+			if err != nil {
+				t.Fatalf("LoadState() error = %v", err)
+			}
+			if item := findWork(t, st, "W001"); item.Status != from {
+				t.Fatalf("status = %q, want unchanged %q", item.Status, from)
+			}
+		})
+	}
+}
+
 func TestNextReturnsReadyWorkForRole(t *testing.T) {
 	root := initializedRepo(t)
 	writeState(t, root, func(st *state.State) {
@@ -118,6 +190,26 @@ func TestNextReturnsReadyWorkForRole(t *testing.T) {
 	}
 	if items[0].ID != "W001" {
 		t.Fatalf("Next()[0].ID = %q, want W001", items[0].ID)
+	}
+}
+
+func TestNextSkipsReadyWorkWithIncompleteDependencies(t *testing.T) {
+	root := initializedRepo(t)
+	writeState(t, root, func(st *state.State) {
+		st.Work = []state.WorkItem{
+			{ID: "W000", Kind: state.WorkImplementation, Role: state.RolePlanner, Status: state.WorkReady, Title: "Dependency"},
+			{ID: "W001", Kind: state.WorkImplementation, Role: state.RoleWorker, Status: state.WorkReady, Title: "Dependent", DependsOn: []string{"W000"}},
+			{ID: "W002", Kind: state.WorkImplementation, Role: state.RoleWorker, Status: state.WorkReady, Title: "Independent"},
+		}
+	})
+
+	items, err := Next(root, state.RoleWorker)
+
+	if err != nil {
+		t.Fatalf("Next() error = %v", err)
+	}
+	if len(items) != 1 || items[0].ID != "W002" {
+		t.Fatalf("Next() returned %+v, want only W002", items)
 	}
 }
 
@@ -150,6 +242,30 @@ func TestClaimOnlyClaimsReadyWork(t *testing.T) {
 	pending := findWork(t, st, "W002")
 	if pending.Status != state.WorkPending || pending.ClaimedBy != "" {
 		t.Fatalf("pending item changed unexpectedly: %+v", pending)
+	}
+}
+
+func TestClaimRejectsReadyWorkWithIncompleteDependencies(t *testing.T) {
+	root := initializedRepo(t)
+	writeState(t, root, func(st *state.State) {
+		st.Work = []state.WorkItem{
+			{ID: "W000", Kind: state.WorkImplementation, Role: state.RoleWorker, Status: state.WorkReady, Title: "Dependency"},
+			{ID: "W001", Kind: state.WorkImplementation, Role: state.RoleWorker, Status: state.WorkReady, Title: "Dependent", DependsOn: []string{"W000"}},
+		}
+	})
+
+	err := Claim(root, "W001", "codex-worker-1")
+
+	if err == nil {
+		t.Fatal("Claim() error = nil, want incomplete dependency error")
+	}
+	st, err := store.New(root).LoadState()
+	if err != nil {
+		t.Fatalf("LoadState() error = %v", err)
+	}
+	item := findWork(t, st, "W001")
+	if item.Status != state.WorkReady || item.ClaimedBy != "" {
+		t.Fatalf("dependent item changed unexpectedly: %+v", item)
 	}
 }
 

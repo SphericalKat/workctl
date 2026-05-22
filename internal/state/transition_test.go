@@ -26,3 +26,11 @@ func TestCanTransitionRejectsDoneToImplementing(t *testing.T) {
 		t.Fatal("done work must not transition back to implementing")
 	}
 }
+
+func TestCanTransitionRejectsTerminalReopen(t *testing.T) {
+	for _, from := range []WorkStatus{WorkDone, WorkFailed, WorkAbandoned} {
+		if CanTransition(from, WorkReady) {
+			t.Fatalf("CanTransition(%q, ready) = true, want false", from)
+		}
+	}
+}

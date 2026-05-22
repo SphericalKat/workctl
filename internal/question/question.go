@@ -23,8 +23,15 @@ func Create(root string, q state.Question) error {
 		return err
 	}
 
-	if q.WorkID != "" && !hasWorkID(st.Work, q.WorkID) {
-		return fmt.Errorf("work item %q not found", q.WorkID)
+	workIndex := -1
+	if q.WorkID != "" {
+		workIndex = findWorkIndex(st.Work, q.WorkID)
+		if workIndex < 0 {
+			return fmt.Errorf("work item %q not found", q.WorkID)
+		}
+		if isTerminalWork(st.Work[workIndex].Status) {
+			return fmt.Errorf("work item %q is %q and cannot be blocked by a question", q.WorkID, st.Work[workIndex].Status)
+		}
 	}
 	if q.ID == "" {
 		q.ID = nextQuestionID(st.Questions)
@@ -33,14 +40,9 @@ func Create(root string, q state.Question) error {
 	}
 	q.Status = "pending"
 	st.Questions = append(st.Questions, q)
-	if q.WorkID != "" {
-		for i := range st.Work {
-			if st.Work[i].ID == q.WorkID {
-				st.Work[i].Status = state.WorkBlockedOnQuestion
-				st.Work[i].BlockedBy = append(st.Work[i].BlockedBy, "question:"+q.ID)
-				break
-			}
-		}
+	if workIndex >= 0 {
+		st.Work[workIndex].Status = state.WorkBlockedOnQuestion
+		st.Work[workIndex].BlockedBy = append(st.Work[workIndex].BlockedBy, "question:"+q.ID)
 	}
 
 	now := time.Now().UTC().Format(time.RFC3339)
@@ -59,13 +61,17 @@ func Create(root string, q state.Question) error {
 	return s.SaveState(st)
 }
 
-func hasWorkID(items []state.WorkItem, id string) bool {
-	for _, item := range items {
+func findWorkIndex(items []state.WorkItem, id string) int {
+	for i, item := range items {
 		if item.ID == id {
-			return true
+			return i
 		}
 	}
-	return false
+	return -1
+}
+
+func isTerminalWork(status state.WorkStatus) bool {
+	return status == state.WorkDone || status == state.WorkFailed || status == state.WorkAbandoned
 }
 
 func List(root string) ([]state.Question, error) {

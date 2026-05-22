@@ -24,6 +24,9 @@ func Create(root string, approval state.Approval) (state.Approval, error) {
 	if approval.ID == "" {
 		approval.ID = generatedID("approval")
 	}
+	if hasApprovalID(st.Approvals, approval.ID) {
+		return state.Approval{}, fmt.Errorf("approval %q already exists", approval.ID)
+	}
 	if len(approval.Options) == 0 {
 		approval.Options = []string{"approve", "reject"}
 	}
@@ -46,6 +49,15 @@ func Create(root string, approval state.Approval) (state.Approval, error) {
 		return state.Approval{}, err
 	}
 	return approval, nil
+}
+
+func hasApprovalID(approvals []state.Approval, id string) bool {
+	for _, approval := range approvals {
+		if approval.ID == id {
+			return true
+		}
+	}
+	return false
 }
 
 func List(root string) ([]state.Approval, error) {

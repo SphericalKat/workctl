@@ -43,7 +43,8 @@ func Run(root string, workID string, cmd Command) (state.GateRun, error) {
 	if err != nil {
 		return state.GateRun{}, err
 	}
-	if !hasWorkID(st.Work, workID) {
+	workIndex := findWorkIndex(st.Work, workID)
+	if workIndex < 0 {
 		return state.GateRun{}, fmt.Errorf("work item %q not found", workID)
 	}
 
@@ -97,6 +98,10 @@ func Run(root string, workID string, cmd Command) (state.GateRun, error) {
 	}
 
 	st.Gates = append(st.Gates, run)
+	if run.Status == "failed" && shouldReturnToImplementing(st.Work[workIndex].Status) {
+		st.Work[workIndex].Status = state.WorkImplementing
+		st.Work[workIndex].UpdatedAt = finished.Format(time.RFC3339)
+	}
 	if err := s.AppendEvent(state.Event{
 		ID:        fmt.Sprintf("evt-gate.%s-%s-%d", status, workID, time.Now().UTC().UnixNano()),
 		Type:      "gate." + status,
@@ -119,13 +124,17 @@ func Run(root string, workID string, cmd Command) (state.GateRun, error) {
 	return run, nil
 }
 
-func hasWorkID(items []state.WorkItem, id string) bool {
-	for _, item := range items {
+func findWorkIndex(items []state.WorkItem, id string) int {
+	for i, item := range items {
 		if item.ID == id {
-			return true
+			return i
 		}
 	}
-	return false
+	return -1
+}
+
+func shouldReturnToImplementing(status state.WorkStatus) bool {
+	return status == state.WorkVerifying || status == state.WorkNeedsReview
 }
 
 func commandString(cmd Command) string {

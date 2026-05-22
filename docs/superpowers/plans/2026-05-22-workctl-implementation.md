@@ -12,6 +12,8 @@
 
 **Planner command surface note, 2026-05-22:** Planners can now build the control-plane graph through commands instead of hand-editing `.workctl/state.json`: `workctl intake draft-plan/approve-plan`, `workctl work create` with full graph flags, `workctl work update`, `workctl contract create`, and `workctl approval create`.
 
+**Lifecycle/state-integrity hardening note, 2026-05-22:** `work update --status` now uses the explicit transition model and cannot reopen terminal work; `work create` rejects terminal statuses. `work next`, `work claim`, validation, and reconcile enforce that executable ready/active work has only `done` dependencies. Questions cannot newly block terminal work. Failed gates in `verifying` or `needs_review` deterministically return work to `implementing`. Approval creation and validation reject duplicate approval IDs, and validation checks questions that reference unknown work.
+
 **Tech Stack:** Go 1.24+, standard library only for product code, JSON state, JSONL event log, YAML-like config emitted as plain text but parsed through a minimal internal parser.
 
 ---

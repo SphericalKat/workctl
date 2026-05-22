@@ -42,6 +42,11 @@ func Run(root string) (Summary, error) {
 	for i := range st.Work {
 		item := &st.Work[i]
 		switch item.Status {
+		case state.WorkReady:
+			if !dependenciesDone(item.DependsOn, done) {
+				item.Status = state.WorkPending
+				item.UpdatedAt = nowText
+			}
 		case state.WorkPending, state.WorkBlockedOnQuestion, state.WorkBlockedOnApproval:
 			originalStatus := item.Status
 			originalBlockers := len(item.BlockedBy)
@@ -58,7 +63,11 @@ func Run(root string) (Summary, error) {
 			}
 		case state.WorkClaimed:
 			if claimExpired(*item, now) {
-				item.Status = state.WorkReady
+				if dependenciesDone(item.DependsOn, done) {
+					item.Status = state.WorkReady
+				} else {
+					item.Status = state.WorkPending
+				}
 				item.ClaimedBy = ""
 				item.ClaimedAt = ""
 				item.ClaimTTLSeconds = 0

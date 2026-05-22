@@ -120,6 +120,8 @@ A question asks for human input needed to proceed. Non-coordinator roles create 
 
 When a question blocks a work item, the blocker entry uses `question:<question-id>`. Approval blockers use `approval:<approval-id>`. Unprefixed blockers are work-item IDs.
 
+Questions cannot block terminal work. If the referenced work item is `done`, `failed`, or `abandoned`, create follow-up work instead of attaching a blocking question to the terminal item.
+
 An approval gates a transition or exceptional action. Scope approval and plan approval are explicit approval objects in the protocol. Required gates must pass before work completion.
 
 Approval choices are exact strings. Use `approve` for approvals that define that option; `approved` is a different value and is rejected unless explicitly listed as an option.
@@ -157,6 +159,10 @@ Workers should run `workctl work context <work-id> --json` before editing. The r
 
 Planners should create the graph through `workctl work create`, `workctl work update`, `workctl contract create`, and `workctl approval create`. `work update` replaces list fields only when the corresponding flag is present, so omitted fields are left unchanged.
 
+Status changes through `work update --status` must follow the work lifecycle transition model. `done` is only set through `work complete`, terminal work is not reopened by generic update commands, and terminal statuses are rejected at work creation time.
+
+`work next` only returns ready work whose dependencies are all `done`. `work claim` applies the same dependency check before assigning an agent.
+
 File path fields in state are repository-local paths. Absolute paths and `..` escapes are invalid for context files, target files, test files, allowed write sets, evidence paths, intake artifacts, approval artifacts, gate output paths, and path-like contract examples or verification entries. Active work items with overlapping non-empty allowed write sets are invalid unless they are the same work item.
 
 ## Contracts
@@ -173,15 +179,17 @@ Gates are verification commands attached to work. `workctl gate run <work-id> --
 
 A gate record includes the command, exit code, status, and captured output or log reference. Required gates must pass before work completion.
 
+When a gate fails while work is `verifying` or `needs_review`, the work item moves back to `implementing` so the next action is deterministic and repair-oriented. A failed gate never marks work `done`.
+
 ## Validation
 
-`workctl validate` checks state and graph invariants, including dependencies, typed blockers, repo-local path fields, gate work references, allowed write set conflicts, contract references, integration coverage, required scope and plan approvals, duplicate identifiers, invalid statuses, completed work evidence, completed work required gates, and dependency cycles.
+`workctl validate` checks state and graph invariants, including dependencies, incomplete dependencies on executable work, typed blockers, question work references, repo-local path fields, gate work references, allowed write set conflicts, contract references, integration coverage, required scope and plan approvals, duplicate identifiers, duplicate approval IDs, invalid statuses, completed work evidence, completed work required gates, and dependency cycles.
 
 Agents should run validation before submitting or completing meaningful work. If validation fails, fix the issue through normal commands or create a structured question when human direction is required.
 
 ## Reconcile
 
-`workctl reconcile` updates derived state and reports drift. It can compute ready work, sweep stale claims, and identify impacted consumers after contract changes.
+`workctl reconcile` updates derived state and reports drift. It can compute ready work, demote ready work whose dependencies are no longer done, sweep stale claims, and identify impacted consumers after contract changes.
 
 Reconcile does not launch agents, approve work, bypass gates, or override required human decisions.
 
