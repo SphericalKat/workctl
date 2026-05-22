@@ -583,6 +583,94 @@ func TestClaimRejectsReadyWorkWithIncompleteDependencies(t *testing.T) {
 	}
 }
 
+func TestUpdateRejectsLifecycleCriticalEditsOnReadyWork(t *testing.T) {
+	tests := []struct {
+		name        string
+		mutateState func(*state.State)
+		input       UpdateInput
+		wantField   string
+		assertItem  func(*testing.T, state.WorkItem)
+	}{
+		{
+			name: "depends_on",
+			mutateState: func(st *state.State) {
+				st.Work = []state.WorkItem{
+					{ID: "W000", Kind: state.WorkImplementation, Role: state.RoleWorker, Status: state.WorkReady, Title: "Incomplete dependency"},
+					{ID: "W001", Kind: state.WorkImplementation, Role: state.RoleWorker, Status: state.WorkReady, Title: "Dependent", DependsOn: []string{"W000"}},
+				}
+			},
+			input:     UpdateInput{DependsOn: listPtr([]string{})},
+			wantField: "depends_on",
+			assertItem: func(t *testing.T, item state.WorkItem) {
+				t.Helper()
+				if strings.Join(item.DependsOn, ",") != "W000" {
+					t.Fatalf("DependsOn = %#v, want W000", item.DependsOn)
+				}
+			},
+		},
+		{
+			name: "blocked_by",
+			mutateState: func(st *state.State) {
+				st.Questions = []state.Question{
+					{ID: "q-1", WorkID: "W001", Status: "pending"},
+				}
+				st.Work = []state.WorkItem{
+					{ID: "W001", Kind: state.WorkImplementation, Role: state.RoleWorker, Status: state.WorkReady, Title: "Blocked", BlockedBy: []string{"question:q-1"}},
+				}
+			},
+			input:     UpdateInput{BlockedBy: listPtr([]string{})},
+			wantField: "blocked_by",
+			assertItem: func(t *testing.T, item state.WorkItem) {
+				t.Helper()
+				if strings.Join(item.BlockedBy, ",") != "question:q-1" {
+					t.Fatalf("BlockedBy = %#v, want question:q-1", item.BlockedBy)
+				}
+			},
+		},
+		{
+			name: "gates",
+			mutateState: func(st *state.State) {
+				st.Work = []state.WorkItem{
+					{ID: "W001", Kind: state.WorkImplementation, Role: state.RoleWorker, Status: state.WorkReady, Title: "Gated", Gates: []string{"go test ./internal/work"}},
+				}
+			},
+			input:     UpdateInput{Gates: listPtr([]string{})},
+			wantField: "gates",
+			assertItem: func(t *testing.T, item state.WorkItem) {
+				t.Helper()
+				if strings.Join(item.Gates, ",") != "go test ./internal/work" {
+					t.Fatalf("Gates = %#v, want go test ./internal/work", item.Gates)
+				}
+			},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			root := initializedRepo(t)
+			writeState(t, root, tt.mutateState)
+
+			err := Update(root, "W001", tt.input)
+
+			if err == nil {
+				t.Fatalf("Update() error = nil, want %s edit rejection", tt.wantField)
+			}
+			if !strings.Contains(err.Error(), tt.wantField) {
+				t.Fatalf("Update() error = %q, want %s", err.Error(), tt.wantField)
+			}
+			st, err := store.New(root).LoadState()
+			if err != nil {
+				t.Fatalf("LoadState() error = %v", err)
+			}
+			item := findWork(t, st, "W001")
+			if item.Status != state.WorkReady || item.ClaimedBy != "" {
+				t.Fatalf("ready item changed unexpectedly: %+v", item)
+			}
+			tt.assertItem(t, item)
+		})
+	}
+}
+
 func TestClaimDoesNotSaveStateWhenEventAppendFails(t *testing.T) {
 	root := initializedRepo(t)
 	writeState(t, root, func(st *state.State) {

@@ -671,6 +671,100 @@ func TestRunWorkUpdateCannotClearGateAndReadyInSameCommand(t *testing.T) {
 	assertStrings(t, item.Gates, []string{"false"})
 }
 
+func TestRunWorkUpdateCannotClearReadyLifecycleCriticalFields(t *testing.T) {
+	tests := []struct {
+		name            string
+		mutateState     func(*state.State)
+		args            []string
+		wantField       string
+		wantClaimReject bool
+		assertItem      func(*testing.T, state.WorkItem)
+	}{
+		{
+			name: "depends_on",
+			mutateState: func(st *state.State) {
+				st.Work = []state.WorkItem{
+					{ID: "W000", Kind: state.WorkImplementation, Role: state.RoleWorker, Status: state.WorkReady, Title: "Incomplete dependency"},
+					{ID: "W001", Kind: state.WorkImplementation, Role: state.RoleWorker, Status: state.WorkReady, Title: "Dependent", DependsOn: []string{"W000"}},
+				}
+			},
+			args:            []string{"work", "update", "W001", "--depends-on", ""},
+			wantField:       "depends_on",
+			wantClaimReject: true,
+			assertItem: func(t *testing.T, item state.WorkItem) {
+				t.Helper()
+				assertStrings(t, item.DependsOn, []string{"W000"})
+			},
+		},
+		{
+			name: "blocked_by",
+			mutateState: func(st *state.State) {
+				st.Questions = []state.Question{
+					{ID: "q-1", WorkID: "W001", Status: "pending"},
+				}
+				st.Work = []state.WorkItem{
+					{ID: "W001", Kind: state.WorkImplementation, Role: state.RoleWorker, Status: state.WorkReady, Title: "Blocked", BlockedBy: []string{"question:q-1"}},
+				}
+			},
+			args:            []string{"work", "update", "W001", "--blocked-by", ""},
+			wantField:       "blocked_by",
+			wantClaimReject: true,
+			assertItem: func(t *testing.T, item state.WorkItem) {
+				t.Helper()
+				assertStrings(t, item.BlockedBy, []string{"question:q-1"})
+			},
+		},
+		{
+			name: "gates",
+			mutateState: func(st *state.State) {
+				st.Work = []state.WorkItem{
+					{ID: "W001", Kind: state.WorkImplementation, Role: state.RoleWorker, Status: state.WorkReady, Title: "Gated", Gates: []string{"go test ./internal/cli"}},
+				}
+			},
+			args:      []string{"work", "update", "W001", "--gate", ""},
+			wantField: "gates",
+			assertItem: func(t *testing.T, item state.WorkItem) {
+				t.Helper()
+				assertStrings(t, item.Gates, []string{"go test ./internal/cli"})
+			},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			root := testutil.TempRepo(t)
+			if err := initx.Run(root, initx.Options{}); err != nil {
+				t.Fatalf("init: %v", err)
+			}
+			writeCLIState(t, root, tt.mutateState)
+
+			code, stderr := runCLI(root, tt.args...)
+
+			if code != 1 {
+				t.Fatalf("work update code = %d, want 1; stderr = %q", code, stderr)
+			}
+			if !strings.Contains(stderr, tt.wantField) {
+				t.Fatalf("stderr missing %q: %q", tt.wantField, stderr)
+			}
+			if tt.wantClaimReject {
+				claimCode, claimErr := runCLI(root, "work", "claim", "W001", "--agent", "codex-worker-1")
+				if claimCode != 1 {
+					t.Fatalf("work claim code = %d, want 1; stderr = %q", claimCode, claimErr)
+				}
+			}
+			st, err := store.New(root).LoadState()
+			if err != nil {
+				t.Fatalf("LoadState() error = %v", err)
+			}
+			item := st.Work[len(st.Work)-1]
+			if item.ID != "W001" || item.Status != state.WorkReady || item.ClaimedBy != "" {
+				t.Fatalf("ready item changed unexpectedly: %+v", item)
+			}
+			tt.assertItem(t, item)
+		})
+	}
+}
+
 func TestRunWorkUpdateCannotClearBlockerAndSubmit(t *testing.T) {
 	root := testutil.TempRepo(t)
 	if err := initx.Run(root, initx.Options{}); err != nil {

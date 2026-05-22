@@ -312,10 +312,6 @@ func lifecycleCriticalEditsAllowed(original state.WorkItem, in UpdateInput) erro
 	switch original.Status {
 	case state.WorkPending:
 		return nil
-	case state.WorkReady:
-		if original.ClaimedBy == "" && original.ClaimedAt == "" {
-			return nil
-		}
 	default:
 	}
 	if in.DependsOn != nil {
