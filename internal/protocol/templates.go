@@ -8,19 +8,27 @@ Agents coordinate through workctl commands. Agents must not edit .workctl/state.
 
 All durable state changes must be made by workctl commands. Agents may read protocol artifacts, context packs, gate logs, and generated evidence files, but they must not hand-edit the state file or event log. Treat .workctl/state.json as the current snapshot and .workctl/events.jsonl as append-only history owned by workctl.
 
+State-changing commands generally save the updated state and then append the corresponding event.
+
 ## Command contracts
 
 - workctl init creates the repository control plane, protocol artifacts, schemas, skills, state snapshot, and event log.
 - workctl intake records the human's seed request and produces scope and planning artifacts.
-- workctl approval records explicit human approvals for scope, plan, waivers, and exceptional actions.
+- workctl approval records explicit human approvals for scope, plan, and exceptional actions.
 - workctl question create records structured questions for the coordinator to take to the human.
 - workctl decision records answers and binds them to the question or approval that produced them.
 - workctl work context <id> --json returns the work item, required context files, allowed write set, gates, contracts, and dependency state.
 - workctl work claim <id> assigns work to an agent when dependencies and approvals allow it.
 - workctl gate run <id> executes required verification commands and records gate output.
 - workctl work submit <id> records evidence and moves work into review when workctl validates the submission.
-- workctl validate checks state invariants, contracts, dependencies, approvals, gates, and stale claims.
+- workctl validate checks state and graph invariants, including dependencies, blockers, referenced context and target paths, contract references, integration coverage, required scope and plan approvals, duplicate identifiers, invalid statuses, and dependency cycles.
 - workctl reconcile repairs or reports drift without bypassing approval or gate requirements.
+
+## Gates and validation
+
+Required gates must pass before work completion. No gate waiver path exists.
+
+Stale claims are handled by reconcile, not validate.
 
 ## Roles
 

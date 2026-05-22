@@ -43,6 +43,25 @@ func TestInitCreatesWorkctlTree(t *testing.T) {
 	assertFileContains(t, filepath.Join(s.WorkctlDir(), "skills", "worker.md"), "Do not ask the human directly")
 }
 
+func TestInitWritesAccurateProtocolSemantics(t *testing.T) {
+	root := testutil.TempRepo(t)
+
+	err := Run(root, Options{TrackWorkctlDir: true})
+	if err != nil {
+		t.Fatalf("Run() error = %v", err)
+	}
+	s := store.New(root)
+
+	protocolPath := filepath.Join(s.WorkctlDir(), "protocol", "agent-protocol.md")
+	assertFileContains(t, protocolPath, "State-changing commands generally save the updated state and then append the corresponding event")
+	assertFileContains(t, protocolPath, "Required gates must pass before work completion")
+	assertFileContains(t, protocolPath, "No gate waiver path exists")
+	assertFileContains(t, protocolPath, "Stale claims are handled by reconcile")
+	assertFileDoesNotContain(t, protocolPath, "stale claims")
+	assertFileDoesNotContain(t, protocolPath, "plan, waivers")
+	assertFileDoesNotContain(t, protocolPath, "gate waivers")
+}
+
 func TestInitWritesSchemaCompatibleJSONArtifacts(t *testing.T) {
 	root := testutil.TempRepo(t)
 
@@ -138,6 +157,18 @@ func assertFileContains(t *testing.T, path, want string) {
 	}
 	if !strings.Contains(string(body), want) {
 		t.Fatalf("%s does not contain %q", path, want)
+	}
+}
+
+func assertFileDoesNotContain(t *testing.T, path, unwanted string) {
+	t.Helper()
+
+	body, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("ReadFile(%s) error = %v", path, err)
+	}
+	if strings.Contains(string(body), unwanted) {
+		t.Fatalf("%s contains %q", path, unwanted)
 	}
 }
 
