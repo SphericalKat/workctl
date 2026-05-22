@@ -45,6 +45,12 @@ func Run(root string, opts Options) error {
 			Config: state.StateConfig{
 				TrackWorkctlDir: opts.TrackWorkctlDir,
 			},
+			Approvals: []state.Approval{},
+			Questions: []state.Question{},
+			Decisions: []state.Decision{},
+			Contracts: []state.Contract{},
+			Work:      []state.WorkItem{},
+			Gates:     []state.GateRun{},
 		}
 		if err := s.SaveState(st); err != nil {
 			return err

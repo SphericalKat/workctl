@@ -1,6 +1,9 @@
 package initx
 
 import (
+	"bufio"
+	"bytes"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -38,6 +41,92 @@ func TestInitCreatesWorkctlTree(t *testing.T) {
 	assertFileContains(t, filepath.Join(s.WorkctlDir(), "protocol", "agent-protocol.md"), "State mutation")
 	assertFileContains(t, filepath.Join(s.WorkctlDir(), "skills", "coordinator.md"), "only role that talks to the human")
 	assertFileContains(t, filepath.Join(s.WorkctlDir(), "skills", "worker.md"), "Do not ask the human directly")
+}
+
+func TestInitWritesSchemaCompatibleJSONArtifacts(t *testing.T) {
+	root := testutil.TempRepo(t)
+
+	err := Run(root, Options{TrackWorkctlDir: true})
+	if err != nil {
+		t.Fatalf("Run() error = %v", err)
+	}
+	s := store.New(root)
+
+	assertValidJSONFile(t, filepath.Join(s.WorkctlDir(), "protocol", "schemas", "state.schema.json"))
+	assertValidJSONFile(t, filepath.Join(s.WorkctlDir(), "protocol", "schemas", "event.schema.json"))
+
+	var stateDoc map[string]json.RawMessage
+	stateBody, err := os.ReadFile(s.StatePath())
+	if err != nil {
+		t.Fatalf("ReadFile(%s) error = %v", s.StatePath(), err)
+	}
+	if err := json.Unmarshal(stateBody, &stateDoc); err != nil {
+		t.Fatalf("json.Unmarshal(%s) error = %v", s.StatePath(), err)
+	}
+	for _, field := range []string{"approvals", "questions", "decisions", "contracts", "work", "gates"} {
+		raw, ok := stateDoc[field]
+		if !ok {
+			t.Fatalf("state field %q is missing", field)
+		}
+		if !bytes.HasPrefix(bytes.TrimSpace(raw), []byte("[")) {
+			t.Fatalf("state field %q is not a JSON array: raw = %s", field, raw)
+		}
+		var values []any
+		if err := json.Unmarshal(raw, &values); err != nil {
+			t.Fatalf("state field %q is not a JSON array: %v; raw = %s", field, err, raw)
+		}
+	}
+
+	event := firstEvent(t, s.EventsPath())
+	for _, field := range []string{"id", "type", "actor", "created_at"} {
+		raw, ok := event[field]
+		if !ok {
+			t.Fatalf("event field %q is missing", field)
+		}
+		var value string
+		if err := json.Unmarshal(raw, &value); err != nil {
+			t.Fatalf("event field %q is not a string: %v; raw = %s", field, err, raw)
+		}
+		if value == "" {
+			t.Fatalf("event field %q is empty", field)
+		}
+	}
+}
+
+func assertValidJSONFile(t *testing.T, path string) {
+	t.Helper()
+
+	body, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("ReadFile(%s) error = %v", path, err)
+	}
+	var doc map[string]any
+	if err := json.Unmarshal(body, &doc); err != nil {
+		t.Fatalf("json.Unmarshal(%s) error = %v", path, err)
+	}
+}
+
+func firstEvent(t *testing.T, path string) map[string]json.RawMessage {
+	t.Helper()
+
+	file, err := os.Open(path)
+	if err != nil {
+		t.Fatalf("Open(%s) error = %v", path, err)
+	}
+	defer file.Close()
+
+	scanner := bufio.NewScanner(file)
+	if !scanner.Scan() {
+		if err := scanner.Err(); err != nil {
+			t.Fatalf("reading first event from %s: %v", path, err)
+		}
+		t.Fatalf("%s has no events", path)
+	}
+	var event map[string]json.RawMessage
+	if err := json.Unmarshal(scanner.Bytes(), &event); err != nil {
+		t.Fatalf("json.Unmarshal(first event in %s) error = %v", path, err)
+	}
+	return event
 }
 
 func assertFileContains(t *testing.T, path, want string) {
