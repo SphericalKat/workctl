@@ -264,6 +264,53 @@ func TestReconcileEmitsImpactForRepeatedContractChanges(t *testing.T) {
 	}
 }
 
+func TestReconcileDoesNotDuplicateImmediateContractImpact(t *testing.T) {
+	root := initializedRepo(t)
+	writeState(t, root, func(st *state.State) {
+		st.Contracts = []state.Contract{
+			{ID: "api:v1", Provider: "W000", Consumers: []string{"W001"}},
+		}
+		st.Work = []state.WorkItem{
+			{ID: "W001", Kind: state.WorkIntegration, Role: state.RoleWorker, Status: state.WorkReady, Title: "Consumer", Consumes: []string{"api:v1"}},
+		}
+	})
+	appendEvent(t, root, state.Event{
+		ID:        "evt-contract.changed-api-v1",
+		Type:      "contract.changed",
+		Actor:     "workctl",
+		CreatedAt: time.Now().UTC().Format(time.RFC3339),
+		Payload: map[string]any{
+			"contract_id": "api:v1",
+			"summary":     "Changed response shape",
+		},
+	})
+	appendEvent(t, root, state.Event{
+		ID:        "evt-contract.impacted-api-v1-W001",
+		Type:      "contract.impacted",
+		Actor:     "workctl",
+		WorkID:    "W001",
+		CreatedAt: time.Now().UTC().Format(time.RFC3339),
+		Payload: map[string]any{
+			"change_event_id": "evt-contract.changed-api-v1",
+			"contract_id":     "api:v1",
+			"summary":         "Changed response shape",
+			"work_id":         "W001",
+		},
+	})
+
+	summary, err := Run(root)
+
+	if err != nil {
+		t.Fatalf("Run() error = %v", err)
+	}
+	if len(summary.Impacted) != 0 {
+		t.Fatalf("summary.Impacted = %+v, want none", summary.Impacted)
+	}
+	if events := impactedEvents(t, root, "api:v1", "W001"); len(events) != 1 {
+		t.Fatalf("impacted event count = %d, want 1", len(events))
+	}
+}
+
 func initializedRepo(t *testing.T) string {
 	t.Helper()
 	root := testutil.TempRepo(t)

@@ -22,6 +22,8 @@ By default, `workctl init` leaves `.workctl/` tracked by Git. Use `workctl init 
 
 Agents must use `workctl` commands to mutate state. They must not edit `.workctl/state.json` or `.workctl/events.jsonl` directly.
 
+Mutating commands hold a repo-local `.workctl/state.lock` with owner metadata. Fresh locks preserve mutual exclusion; locks older than 30 minutes are treated as stale and recovered automatically so an interrupted process does not permanently block the repo.
+
 State file paths are repo-local. Validation rejects absolute paths, `..` escapes, gate records for unknown work, duplicate approval IDs, questions that reference unknown work, executable work with incomplete dependencies, and active work items with overlapping allowed write sets. Question and approval blockers are stored as `question:<id>` and `approval:<id>`; unprefixed blockers are work item IDs.
 
 ## Common Commands
@@ -93,6 +95,8 @@ workctl contract list --json
 workctl contract impact contract-001 --json
 workctl contract changed contract-001 --summary "Provider behavior changed"
 ```
+
+`workctl work context <id> --json` returns the agent context pack for the work item role, including the work item, relevant contract records, dependency summaries, recent related events, decisions, and role prompt guidance. Non-JSON output stays a compact human summary.
 
 Use `workctl work complete` to mark work `done`; `workctl work update --status done` is rejected so completion cannot bypass evidence or required gates.
 

@@ -14,6 +14,8 @@
 
 **Lifecycle/state-integrity hardening note, 2026-05-22:** `work update --status` now uses the explicit transition model and cannot reopen terminal work; `work create` rejects terminal statuses. `work next`, `work claim`, validation, and reconcile enforce that executable ready/active work has only `done` dependencies. Questions cannot newly block terminal work. Failed gates in `verifying` or `needs_review` deterministically return work to `implementing`. Approval creation and validation reject duplicate approval IDs, and validation checks questions that reference unknown work.
 
+**Whole-product readiness note, 2026-05-22:** State locks now write owner metadata and automatically recover locks older than 30 minutes while preserving mutual exclusion for fresh locks. `work context --json` returns the agent context pack for the work item's role, including full relevant contracts, recent related events, decisions, dependency summaries, and prompt guidance. Immediate `contract.impacted` events include `change_event_id`, matching reconcile's dedupe key so `contract changed` followed by `reconcile` does not duplicate impacts for the same change/work pair.
+
 **Tech Stack:** Go 1.24+, standard library only for product code, JSON state, JSONL event log, YAML-like config emitted as plain text but parsed through a minimal internal parser.
 
 ---

@@ -1,7 +1,10 @@
 package store
 
 import (
+	"encoding/json"
+	"os"
 	"testing"
+	"time"
 
 	"github.com/sphericalkat/workctl/internal/state"
 	"github.com/sphericalkat/workctl/internal/testutil"
@@ -73,5 +76,67 @@ func TestTryLockLifecycle(t *testing.T) {
 	}
 	if err := lock.Close(); err != nil {
 		t.Fatalf("second Close() error = %v", err)
+	}
+}
+
+func TestTryLockRecoversStaleLock(t *testing.T) {
+	root := testutil.TempRepo(t)
+	s := New(root)
+	if err := s.EnsureDirs(); err != nil {
+		t.Fatalf("EnsureDirs() error = %v", err)
+	}
+	stale := map[string]any{
+		"pid":        999999,
+		"created_at": time.Now().UTC().Add(-2 * time.Hour).Format(time.RFC3339),
+	}
+	data, err := json.Marshal(stale)
+	if err != nil {
+		t.Fatalf("Marshal(stale) error = %v", err)
+	}
+	if err := os.WriteFile(s.LockPath(), data, 0644); err != nil {
+		t.Fatalf("WriteFile(lock) error = %v", err)
+	}
+
+	lock, err := s.TryLock()
+	if err != nil {
+		t.Fatalf("TryLock() with stale lock error = %v", err)
+	}
+	defer lock.Close()
+
+	data, err = os.ReadFile(s.LockPath())
+	if err != nil {
+		t.Fatalf("ReadFile(lock) error = %v", err)
+	}
+	var meta map[string]any
+	if err := json.Unmarshal(data, &meta); err != nil {
+		t.Fatalf("lock metadata is not JSON: %v; data = %q", err, data)
+	}
+	if int(meta["pid"].(float64)) != os.Getpid() {
+		t.Fatalf("lock pid = %v, want current pid %d", meta["pid"], os.Getpid())
+	}
+}
+
+func TestTryLockKeepsFreshLockExclusive(t *testing.T) {
+	root := testutil.TempRepo(t)
+	s := New(root)
+	if err := s.EnsureDirs(); err != nil {
+		t.Fatalf("EnsureDirs() error = %v", err)
+	}
+	fresh := map[string]any{
+		"pid":        os.Getpid(),
+		"created_at": time.Now().UTC().Format(time.RFC3339),
+	}
+	data, err := json.Marshal(fresh)
+	if err != nil {
+		t.Fatalf("Marshal(fresh) error = %v", err)
+	}
+	if err := os.WriteFile(s.LockPath(), data, 0644); err != nil {
+		t.Fatalf("WriteFile(lock) error = %v", err)
+	}
+
+	lock, err := s.TryLock()
+	if err == nil {
+		_ = lock.Close()
+		t.Fatal("TryLock() succeeded with fresh lock, want locked error")
 	}
 }

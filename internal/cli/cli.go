@@ -658,7 +658,12 @@ func runWorkContext(cfg Config, args []string) int {
 		return 1
 	}
 	if *jsonOut {
-		if err := writeJSON(cfg.Stdout, item); err != nil {
+		pack, err := contextpack.Build(rootFromConfig(cfg), item.Role, id)
+		if err != nil {
+			_, _ = fmt.Fprintf(cfg.Stderr, "workctl work context: %v\n", err)
+			return 1
+		}
+		if err := writeJSON(cfg.Stdout, pack); err != nil {
 			_, _ = fmt.Fprintf(cfg.Stderr, "workctl work context: %v\n", err)
 			return 1
 		}

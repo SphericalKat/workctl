@@ -425,6 +425,57 @@ func TestRunWorkCommands(t *testing.T) {
 	}
 }
 
+func TestRunWorkContextJSONPrintsAgentContextPack(t *testing.T) {
+	root := testutil.TempRepo(t)
+	if err := initx.Run(root, initx.Options{}); err != nil {
+		t.Fatalf("init: %v", err)
+	}
+	s := store.New(root)
+	st, err := s.LoadState()
+	if err != nil {
+		t.Fatalf("LoadState() error = %v", err)
+	}
+	st.Work = []state.WorkItem{
+		{ID: "W000", Kind: state.WorkSpec, Role: state.RolePlanner, Status: state.WorkDone, Title: "Write API spec"},
+		{ID: "W001", Kind: state.WorkImplementation, Role: state.RoleWorker, Status: state.WorkReady, Title: "Implement API", DependsOn: []string{"W000"}, Consumes: []string{"api:v1"}},
+	}
+	st.Contracts = []state.Contract{
+		{ID: "api:v1", Provider: "W000", Consumers: []string{"W001"}, Summary: "Input API"},
+	}
+	st.Decisions = []state.Decision{
+		{ID: "d1", Summary: "Use JSON output"},
+	}
+	if err := s.SaveState(st); err != nil {
+		t.Fatalf("SaveState() error = %v", err)
+	}
+	if err := s.AppendEvent(state.Event{ID: "evt-contract", Type: "contract.changed", Payload: map[string]any{"contract_id": "api:v1"}}); err != nil {
+		t.Fatalf("AppendEvent(contract) error = %v", err)
+	}
+
+	code, stderr, stdout := runCLIWithOutput(root, "work", "context", "W001", "--json")
+
+	if code != 0 {
+		t.Fatalf("work context --json code = %d, want 0; stderr = %q", code, stderr)
+	}
+	for _, want := range []string{
+		`"role": "worker"`,
+		`"work":`,
+		`"contracts":`,
+		`"id": "api:v1"`,
+		`"decisions":`,
+		`"id": "d1"`,
+		`"events":`,
+		`"id": "evt-contract"`,
+		`"dependencies":`,
+		`"id": "W000"`,
+		`"prompt":`,
+	} {
+		if !strings.Contains(stdout, want) {
+			t.Fatalf("work context --json missing %q: %q", want, stdout)
+		}
+	}
+}
+
 func TestRunWorkCreateAndUpdatePlannerGraphFields(t *testing.T) {
 	root := testutil.TempRepo(t)
 	if err := initx.Run(root, initx.Options{}); err != nil {

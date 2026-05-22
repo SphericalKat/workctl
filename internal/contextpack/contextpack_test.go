@@ -27,8 +27,16 @@ func TestBuildWorkerContextPackIncludesWorkContractsAndCommands(t *testing.T) {
 			Role:      state.RoleWorker,
 			Status:    state.WorkReady,
 			Title:     "Implement worker API",
+			DependsOn: []string{"W000"},
 			Consumes:  []string{"api:v1"},
 			Publishes: []string{"worker:result"},
+		},
+		{
+			ID:     "W000",
+			Kind:   state.WorkSpec,
+			Role:   state.RolePlanner,
+			Status: state.WorkDone,
+			Title:  "Write API spec",
 		},
 		{
 			ID:        "W002",
@@ -54,6 +62,9 @@ func TestBuildWorkerContextPackIncludesWorkContractsAndCommands(t *testing.T) {
 	if err := s.AppendEvent(state.Event{ID: "evt-work", Type: "work.claimed", WorkID: "W001"}); err != nil {
 		t.Fatalf("AppendEvent() error = %v", err)
 	}
+	if err := s.AppendEvent(state.Event{ID: "evt-contract", Type: "contract.changed", Payload: map[string]any{"contract_id": "api:v1"}}); err != nil {
+		t.Fatalf("AppendEvent() contract error = %v", err)
+	}
 	if err := s.AppendEvent(state.Event{ID: "evt-other", Type: "work.claimed", WorkID: "W002"}); err != nil {
 		t.Fatalf("AppendEvent() error = %v", err)
 	}
@@ -74,8 +85,11 @@ func TestBuildWorkerContextPackIncludesWorkContractsAndCommands(t *testing.T) {
 	if len(pack.Decisions) != 1 || pack.Decisions[0].ID != "d1" {
 		t.Fatalf("Decisions = %+v, want d1", pack.Decisions)
 	}
-	if len(pack.Events) != 1 || pack.Events[0].ID != "evt-work" {
-		t.Fatalf("Events = %+v, want only W001 event", pack.Events)
+	if len(pack.Dependencies) != 1 || pack.Dependencies[0].ID != "W000" || pack.Dependencies[0].Status != state.WorkDone {
+		t.Fatalf("Dependencies = %+v, want W000 done", pack.Dependencies)
+	}
+	if !hasEvent(pack.Events, "evt-work") || !hasEvent(pack.Events, "evt-contract") || hasEvent(pack.Events, "evt-other") {
+		t.Fatalf("Events = %+v, want W001 and relevant contract event only", pack.Events)
 	}
 	for _, command := range []string{"claim", "context", "event", "question", "gate", "submit"} {
 		if !strings.Contains(pack.Prompt, command) {
@@ -85,6 +99,15 @@ func TestBuildWorkerContextPackIncludesWorkContractsAndCommands(t *testing.T) {
 	if !strings.Contains(pack.Prompt, "workctl") {
 		t.Fatalf("worker prompt missing workctl: %q", pack.Prompt)
 	}
+}
+
+func hasEvent(events []state.Event, id string) bool {
+	for _, event := range events {
+		if event.ID == id {
+			return true
+		}
+	}
+	return false
 }
 
 func TestBuildCoordinatorPromptIncludesHumanQuestionRule(t *testing.T) {

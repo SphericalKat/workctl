@@ -90,8 +90,9 @@ func MarkChanged(root string, contractID string, summary string) error {
 	}
 
 	now := time.Now().UTC().Format(time.RFC3339)
+	changeEventID := fmt.Sprintf("evt-contract.changed-%s-%d", contractID, time.Now().UTC().UnixNano())
 	if err := s.AppendEvent(state.Event{
-		ID:        fmt.Sprintf("evt-contract.changed-%s-%d", contractID, time.Now().UTC().UnixNano()),
+		ID:        changeEventID,
 		Type:      "contract.changed",
 		Actor:     "workctl",
 		CreatedAt: now,
@@ -111,9 +112,10 @@ func MarkChanged(root string, contractID string, summary string) error {
 			WorkID:    item.ID,
 			CreatedAt: now,
 			Payload: map[string]any{
-				"contract_id": contractID,
-				"summary":     summary,
-				"work_id":     item.ID,
+				"change_event_id": changeEventID,
+				"contract_id":     contractID,
+				"summary":         summary,
+				"work_id":         item.ID,
 			},
 		}); err != nil {
 			return err

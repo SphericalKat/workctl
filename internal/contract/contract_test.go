@@ -85,6 +85,11 @@ func TestContractChangeCreatesImpactedEvent(t *testing.T) {
 	if !hasImpactedEvent(events, "api:v1", "W002") {
 		t.Fatal("expected contract.impacted event for W002")
 	}
+	changeID := contractEventID(events, "contract.changed", "api:v1")
+	impactChangeID := impactedChangeEventID(events, "api:v1", "W002")
+	if impactChangeID != changeID {
+		t.Fatalf("impacted change_event_id = %q, want %q", impactChangeID, changeID)
+	}
 }
 
 func initializedRepo(t *testing.T) string {
@@ -125,4 +130,23 @@ func hasImpactedEvent(events []state.Event, contractID string, workID string) bo
 		}
 	}
 	return false
+}
+
+func contractEventID(events []state.Event, eventType string, contractID string) string {
+	for _, evt := range events {
+		if evt.Type == eventType && evt.Payload["contract_id"] == contractID {
+			return evt.ID
+		}
+	}
+	return ""
+}
+
+func impactedChangeEventID(events []state.Event, contractID string, workID string) string {
+	for _, evt := range events {
+		if evt.Type == "contract.impacted" && evt.Payload["contract_id"] == contractID && evt.WorkID == workID {
+			id, _ := evt.Payload["change_event_id"].(string)
+			return id
+		}
+	}
+	return ""
 }

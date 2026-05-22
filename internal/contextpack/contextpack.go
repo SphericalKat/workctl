@@ -10,12 +10,19 @@ import (
 const recentEventLimit = 20
 
 type Pack struct {
-	Role      state.Role       `json:"role"`
-	Work      *state.WorkItem  `json:"work,omitempty"`
-	Contracts []state.Contract `json:"contracts"`
-	Decisions []state.Decision `json:"decisions"`
-	Events    []state.Event    `json:"events"`
-	Prompt    string           `json:"prompt"`
+	Role         state.Role          `json:"role"`
+	Work         *state.WorkItem     `json:"work,omitempty"`
+	Contracts    []state.Contract    `json:"contracts"`
+	Decisions    []state.Decision    `json:"decisions"`
+	Events       []state.Event       `json:"events"`
+	Dependencies []DependencySummary `json:"dependencies"`
+	Prompt       string              `json:"prompt"`
+}
+
+type DependencySummary struct {
+	ID     string           `json:"id"`
+	Status state.WorkStatus `json:"status"`
+	Title  string           `json:"title"`
 }
 
 func Build(root string, role state.Role, workID string) (Pack, error) {
@@ -41,7 +48,7 @@ func Build(root string, role state.Role, workID string) (Pack, error) {
 		Role:      role,
 		Contracts: st.Contracts,
 		Decisions: st.Decisions,
-		Events:    recentEvents(events, ""),
+		Events:    recentEvents(events, "", nil),
 		Prompt:    prompt,
 	}
 	if workID == "" {
@@ -54,7 +61,8 @@ func Build(root string, role state.Role, workID string) (Pack, error) {
 	}
 	pack.Work = &item
 	pack.Contracts = relevantContracts(st.Contracts, item)
-	pack.Events = recentEvents(events, workID)
+	pack.Events = recentEvents(events, workID, contractIDs(pack.Contracts))
+	pack.Dependencies = dependencySummaries(st.Work, item.DependsOn)
 	return pack, nil
 }
 
@@ -102,10 +110,36 @@ func relevantContracts(contracts []state.Contract, item state.WorkItem) []state.
 	return relevant
 }
 
-func recentEvents(events []state.Event, workID string) []state.Event {
+func dependencySummaries(items []state.WorkItem, dependsOn []string) []DependencySummary {
+	ids := map[string]bool{}
+	for _, id := range dependsOn {
+		ids[id] = true
+	}
+	var dependencies []DependencySummary
+	for _, item := range items {
+		if ids[item.ID] {
+			dependencies = append(dependencies, DependencySummary{
+				ID:     item.ID,
+				Status: item.Status,
+				Title:  item.Title,
+			})
+		}
+	}
+	return dependencies
+}
+
+func contractIDs(contracts []state.Contract) map[string]bool {
+	ids := map[string]bool{}
+	for _, contract := range contracts {
+		ids[contract.ID] = true
+	}
+	return ids
+}
+
+func recentEvents(events []state.Event, workID string, contractIDs map[string]bool) []state.Event {
 	var filtered []state.Event
 	for _, event := range events {
-		if workID == "" || event.WorkID == workID {
+		if workID == "" || event.WorkID == workID || eventReferencesContract(event, contractIDs) {
 			filtered = append(filtered, event)
 		}
 	}
@@ -113,6 +147,14 @@ func recentEvents(events []state.Event, workID string) []state.Event {
 		return filtered
 	}
 	return filtered[len(filtered)-recentEventLimit:]
+}
+
+func eventReferencesContract(event state.Event, contractIDs map[string]bool) bool {
+	if len(contractIDs) == 0 || event.Payload == nil {
+		return false
+	}
+	contractID, _ := event.Payload["contract_id"].(string)
+	return contractIDs[contractID]
 }
 
 func contains(values []string, want string) bool {

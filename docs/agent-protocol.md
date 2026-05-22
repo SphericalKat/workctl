@@ -105,6 +105,8 @@ Repeated list flags also accept comma-separated values where practical. For exam
 
 `.workctl/state.json` is the current snapshot. `.workctl/events.jsonl` is append-only history owned by `workctl`.
 
+Mutating commands acquire `.workctl/state.lock`. The lock records owner metadata including PID and creation time. Fresh locks preserve normal mutual exclusion; locks older than 30 minutes are considered stale and recovered automatically.
+
 The normal mutation sequence is:
 
 1. Load current state.
@@ -157,6 +159,8 @@ Work items describe bounded units of agent work. A work item can include:
 
 Workers should run `workctl work context <work-id> --json` before editing. The returned context is the source of truth for required reading, allowed writes, gates, and contract obligations.
 
+`work context --json` returns the same agent context pack shape used for role prompts: role, work item, relevant full contract records, all decisions, recent related events, dependency summaries with current statuses, and prompt guidance for the work item's role. Non-JSON output remains a compact `id status title` summary.
+
 Planners should create the graph through `workctl work create`, `workctl work update`, `workctl contract create`, and `workctl approval create`. `work update` replaces list fields only when the corresponding flag is present, so omitted fields are left unchanged.
 
 Status changes through `work update --status` must follow the work lifecycle transition model. `done` is only set through `work complete`, terminal work is not reopened by generic update commands, and terminal statuses are rejected at work creation time.
@@ -169,7 +173,7 @@ File path fields in state are repository-local paths. Absolute paths and `..` es
 
 Contracts describe important provider and consumer boundaries. A contract records the behavior summary, invariants, examples, verification strategy, consumers, providers, and open risks.
 
-When a provider changes a contract, `workctl contract changed` records the change. `workctl contract impact` identifies work items or consumers that may need review, scout, or integration work.
+When a provider changes a contract, `workctl contract changed` records the change and immediately emits `contract.impacted` events for current consumers. Impact events include `change_event_id`, `contract_id`, and `work_id` so later reconcile runs do not emit duplicates for the same contract change and work pair. `workctl contract impact` identifies work items or consumers that may need review, scout, or integration work.
 
 Validation should fail when meaningful provider and consumer relationships lack integration coverage.
 
