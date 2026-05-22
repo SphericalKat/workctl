@@ -560,8 +560,8 @@ func TestRunWorkUpdateRejectsDoneStatus(t *testing.T) {
 	if code != 1 {
 		t.Fatalf("work update code = %d, want 1; stderr = %q", code, stderr)
 	}
-	if !strings.Contains(stderr, "use work complete") {
-		t.Fatalf("stderr missing work complete guidance: %q", stderr)
+	if !strings.Contains(stderr, "semantic lifecycle command") {
+		t.Fatalf("stderr missing semantic lifecycle guidance: %q", stderr)
 	}
 	st, err := store.New(root).LoadState()
 	if err != nil {
@@ -570,6 +570,38 @@ func TestRunWorkUpdateRejectsDoneStatus(t *testing.T) {
 	if st.Work[0].Status != state.WorkPending {
 		t.Fatalf("work status = %q, want pending", st.Work[0].Status)
 	}
+}
+
+func TestRunWorkUpdateRejectsGenericActiveStatus(t *testing.T) {
+	root := testutil.TempRepo(t)
+	if err := initx.Run(root, initx.Options{}); err != nil {
+		t.Fatalf("init: %v", err)
+	}
+	writeCLIState(t, root, func(st *state.State) {
+		st.Approvals = []state.Approval{
+			{ID: "a-1", Type: "plan_approval", Status: "answered", Answer: "approve"},
+		}
+		st.Work = []state.WorkItem{
+			{ID: "W001", Kind: state.WorkImplementation, Role: state.RoleWorker, Status: state.WorkBlockedOnApproval, Title: "Blocked", BlockedBy: []string{"approval:a-1"}},
+		}
+	})
+
+	code, stderr := runCLI(root, "work", "update", "W001", "--status", "implementing")
+
+	if code != 1 {
+		t.Fatalf("work update code = %d, want 1; stderr = %q", code, stderr)
+	}
+	if !strings.Contains(stderr, "semantic lifecycle command") {
+		t.Fatalf("stderr missing semantic lifecycle guidance: %q", stderr)
+	}
+	st, err := store.New(root).LoadState()
+	if err != nil {
+		t.Fatalf("LoadState() error = %v", err)
+	}
+	if st.Work[0].Status != state.WorkBlockedOnApproval {
+		t.Fatalf("work status = %q, want blocked_on_approval", st.Work[0].Status)
+	}
+	assertStrings(t, st.Work[0].BlockedBy, []string{"approval:a-1"})
 }
 
 func TestRunWorkUpdateCannotClearDependenciesAndReadyInSameCommand(t *testing.T) {

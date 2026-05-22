@@ -24,6 +24,8 @@
 
 **Final update bypass hardening note, 2026-05-22:** `work update` rejects commands that combine lifecycle-critical list edits for `depends_on`, `blocked_by`, or `gates` with status moves into `ready`, `claimed`, `planning`, `implementing`, `verifying`, `needs_review`, or `done`, so requirements cannot be erased and made executable in a single update.
 
+**Generic active-status hardening note, 2026-05-22:** Generic `work update --status` is now planner/control-plane only. It may set `pending`, `ready`, `blocked_on_question`, `blocked_on_approval`, `failed`, or `abandoned` when transition guards allow it, and rejects `claimed`, `planning`, `implementing`, `verifying`, `needs_review`, and `done` so active execution cannot bypass semantic ownership, submit, review, or completion commands.
+
 **Tech Stack:** Go 1.24+, standard library only for product code, JSON state, JSONL event log, YAML-like config emitted as plain text but parsed through a minimal internal parser.
 
 ---

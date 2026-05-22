@@ -28,7 +28,7 @@ State-changing commands append the corresponding event before saving the updated
 
 ## Gates and validation
 
-Use semantic lifecycle commands for lifecycle edges: work claim enters claimed, work submit enters needs_review, and work complete enters done. Generic work update --status cannot claim, submit, complete, or reopen terminal work.
+Use semantic lifecycle commands for lifecycle edges: work claim enters claimed, work submit enters needs_review, and work complete enters done. Generic work update --status is planner/control-plane only: it may set pending, ready, blocked_on_question, blocked_on_approval, failed, or abandoned when transition guards allow it, but it cannot set claimed, planning, implementing, verifying, needs_review, done, or reopen terminal work.
 
 Required gates must pass before work completion. If a required gate has multiple runs, the latest matching run is authoritative.
 

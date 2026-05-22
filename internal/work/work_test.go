@@ -204,6 +204,97 @@ func TestUpdateRejectsSemanticExecutableTransitions(t *testing.T) {
 	}
 }
 
+func TestUpdateRejectsResolvedQuestionBlockerToImplementing(t *testing.T) {
+	root := initializedRepo(t)
+	writeState(t, root, func(st *state.State) {
+		st.Questions = []state.Question{
+			{ID: "q-1", WorkID: "W001", Status: "answered", Answer: "yes", Options: []string{"yes"}},
+		}
+		st.Work = []state.WorkItem{
+			{ID: "W001", Kind: state.WorkImplementation, Role: state.RoleWorker, Status: state.WorkBlockedOnQuestion, Title: "Blocked", BlockedBy: []string{"question:q-1"}},
+		}
+	})
+
+	err := Update(root, "W001", UpdateInput{Status: stringPtr(string(state.WorkImplementing))})
+
+	if err == nil {
+		t.Fatal("Update() error = nil, want semantic active transition error")
+	}
+	st, err := store.New(root).LoadState()
+	if err != nil {
+		t.Fatalf("LoadState() error = %v", err)
+	}
+	item := findWork(t, st, "W001")
+	if item.Status != state.WorkBlockedOnQuestion {
+		t.Fatalf("status = %q, want unchanged blocked_on_question", item.Status)
+	}
+	if strings.Join(item.BlockedBy, ",") != "question:q-1" {
+		t.Fatalf("BlockedBy = %#v, want original question blocker", item.BlockedBy)
+	}
+}
+
+func TestUpdateRejectsResolvedApprovalBlockerToImplementing(t *testing.T) {
+	root := initializedRepo(t)
+	writeState(t, root, func(st *state.State) {
+		st.Approvals = []state.Approval{
+			{ID: "a-1", Type: "plan_approval", Status: "answered", Answer: "approve"},
+		}
+		st.Work = []state.WorkItem{
+			{ID: "W001", Kind: state.WorkImplementation, Role: state.RoleWorker, Status: state.WorkBlockedOnApproval, Title: "Blocked", BlockedBy: []string{"approval:a-1"}},
+		}
+	})
+
+	err := Update(root, "W001", UpdateInput{Status: stringPtr(string(state.WorkImplementing))})
+
+	if err == nil {
+		t.Fatal("Update() error = nil, want semantic active transition error")
+	}
+	st, err := store.New(root).LoadState()
+	if err != nil {
+		t.Fatalf("LoadState() error = %v", err)
+	}
+	item := findWork(t, st, "W001")
+	if item.Status != state.WorkBlockedOnApproval {
+		t.Fatalf("status = %q, want unchanged blocked_on_approval", item.Status)
+	}
+	if strings.Join(item.BlockedBy, ",") != "approval:a-1" {
+		t.Fatalf("BlockedBy = %#v, want original approval blocker", item.BlockedBy)
+	}
+}
+
+func TestUpdateRejectsGenericActiveStatuses(t *testing.T) {
+	tests := []struct {
+		status state.WorkStatus
+		from   state.WorkStatus
+	}{
+		{status: state.WorkPlanning, from: state.WorkClaimed},
+		{status: state.WorkVerifying, from: state.WorkImplementing},
+	}
+	for _, tt := range tests {
+		t.Run(string(tt.status), func(t *testing.T) {
+			root := initializedRepo(t)
+			writeState(t, root, func(st *state.State) {
+				st.Work = []state.WorkItem{
+					{ID: "W001", Kind: state.WorkImplementation, Role: state.RoleWorker, Status: tt.from, Title: "Active work", ClaimedBy: "agent-1", ClaimedAt: "2026-05-22T00:00:00Z"},
+				}
+			})
+
+			err := Update(root, "W001", UpdateInput{Status: stringPtr(string(tt.status))})
+
+			if err == nil {
+				t.Fatal("Update() error = nil, want semantic active transition error")
+			}
+			st, err := store.New(root).LoadState()
+			if err != nil {
+				t.Fatalf("LoadState() error = %v", err)
+			}
+			if item := findWork(t, st, "W001"); item.Status != tt.from {
+				t.Fatalf("status = %q, want unchanged %q", item.Status, tt.from)
+			}
+		})
+	}
+}
+
 func TestUpdateRejectsExecutableStatusWithIncompleteDependencies(t *testing.T) {
 	root := initializedRepo(t)
 	writeState(t, root, func(st *state.State) {
