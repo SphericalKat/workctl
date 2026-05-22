@@ -53,13 +53,14 @@ func TestInitWritesAccurateProtocolSemantics(t *testing.T) {
 	s := store.New(root)
 
 	protocolPath := filepath.Join(s.WorkctlDir(), "protocol", "agent-protocol.md")
-	assertFileContains(t, protocolPath, "State-changing commands generally save the updated state and then append the corresponding event")
+	assertFileContains(t, protocolPath, "State-changing commands append the corresponding event before saving the updated state")
 	assertFileContains(t, protocolPath, "Required gates must pass before work completion")
-	assertFileContains(t, protocolPath, "No gate waiver path exists")
 	assertFileContains(t, protocolPath, "Stale claims are handled by reconcile")
-	assertFileDoesNotContain(t, protocolPath, "stale claims")
-	assertFileDoesNotContain(t, protocolPath, "plan, waivers")
-	assertFileDoesNotContain(t, protocolPath, "gate waivers")
+	assertFileDoesNotContainFold(t, protocolPath, "validate checks stale claims")
+	assertFileDoesNotContainFold(t, protocolPath, "gate waiver")
+	assertFileDoesNotContainFold(t, protocolPath, "gate waivers")
+	assertFileDoesNotContainFold(t, protocolPath, "unless an approval waives")
+	assertFileDoesNotContainFold(t, protocolPath, "question or approval")
 }
 
 func TestInitWritesSchemaCompatibleJSONArtifacts(t *testing.T) {
@@ -168,6 +169,18 @@ func assertFileDoesNotContain(t *testing.T, path, unwanted string) {
 		t.Fatalf("ReadFile(%s) error = %v", path, err)
 	}
 	if strings.Contains(string(body), unwanted) {
+		t.Fatalf("%s contains %q", path, unwanted)
+	}
+}
+
+func assertFileDoesNotContainFold(t *testing.T, path, unwanted string) {
+	t.Helper()
+
+	body, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("ReadFile(%s) error = %v", path, err)
+	}
+	if strings.Contains(strings.ToLower(string(body)), strings.ToLower(unwanted)) {
 		t.Fatalf("%s contains %q", path, unwanted)
 	}
 }

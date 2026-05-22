@@ -8,7 +8,7 @@ Agents coordinate through workctl commands. Agents must not edit .workctl/state.
 
 All durable state changes must be made by workctl commands. Agents may read protocol artifacts, context packs, gate logs, and generated evidence files, but they must not hand-edit the state file or event log. Treat .workctl/state.json as the current snapshot and .workctl/events.jsonl as append-only history owned by workctl.
 
-State-changing commands generally save the updated state and then append the corresponding event.
+State-changing commands append the corresponding event before saving the updated state.
 
 ## Command contracts
 
@@ -16,7 +16,9 @@ State-changing commands generally save the updated state and then append the cor
 - workctl intake records the human's seed request and produces scope and planning artifacts.
 - workctl approval records explicit human approvals for scope, plan, and exceptional actions.
 - workctl question create records structured questions for the coordinator to take to the human.
-- workctl decision records answers and binds them to the question or approval that produced them.
+- workctl decision records answers and can bind them to the question that produced them.
+- workctl event add records agent-visible narrative or audit events.
+- workctl event list reads the append-only event history.
 - workctl work context <id> --json returns the work item, required context files, allowed write set, gates, contracts, and dependency state.
 - workctl work claim <id> assigns work to an agent when dependencies and approvals allow it.
 - workctl gate run <id> executes required verification commands and records gate output.
@@ -26,7 +28,7 @@ State-changing commands generally save the updated state and then append the cor
 
 ## Gates and validation
 
-Required gates must pass before work completion. No gate waiver path exists.
+Required gates must pass before work completion.
 
 Stale claims are handled by reconcile, not validate.
 
