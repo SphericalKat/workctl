@@ -62,6 +62,12 @@ func Run(root string, opts Options) error {
 	if err := os.WriteFile(filepath.Join(s.WorkctlDir(), "protocol", "agent-protocol.md"), []byte(protocol.AgentProtocol), 0644); err != nil {
 		return fmt.Errorf("writing protocol: %w", err)
 	}
+	if err := os.WriteFile(filepath.Join(s.WorkctlDir(), "protocol", "schemas", "state.schema.json"), []byte(protocol.StateSchema), 0644); err != nil {
+		return fmt.Errorf("writing state schema: %w", err)
+	}
+	if err := os.WriteFile(filepath.Join(s.WorkctlDir(), "protocol", "schemas", "event.schema.json"), []byte(protocol.EventSchema), 0644); err != nil {
+		return fmt.Errorf("writing event schema: %w", err)
+	}
 	for name, body := range protocol.RoleSkills {
 		if err := os.WriteFile(filepath.Join(s.WorkctlDir(), "skills", name), []byte(body), 0644); err != nil {
 			return fmt.Errorf("writing skill %s: %w", name, err)

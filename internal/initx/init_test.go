@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/sphericalkat/workctl/internal/store"
@@ -24,11 +25,30 @@ func TestInitCreatesWorkctlTree(t *testing.T) {
 		s.StatePath(),
 		s.EventsPath(),
 		filepath.Join(s.WorkctlDir(), "protocol", "agent-protocol.md"),
+		filepath.Join(s.WorkctlDir(), "protocol", "schemas", "state.schema.json"),
+		filepath.Join(s.WorkctlDir(), "protocol", "schemas", "event.schema.json"),
+		filepath.Join(s.WorkctlDir(), "skills", "coordinator.md"),
 		filepath.Join(s.WorkctlDir(), "skills", "worker.md"),
 	} {
 		if _, err := os.Stat(path); err != nil {
 			t.Fatalf("expected %s to exist: %v", path, err)
 		}
+	}
+
+	assertFileContains(t, filepath.Join(s.WorkctlDir(), "protocol", "agent-protocol.md"), "State mutation")
+	assertFileContains(t, filepath.Join(s.WorkctlDir(), "skills", "coordinator.md"), "only role that talks to the human")
+	assertFileContains(t, filepath.Join(s.WorkctlDir(), "skills", "worker.md"), "Do not ask the human directly")
+}
+
+func assertFileContains(t *testing.T, path, want string) {
+	t.Helper()
+
+	body, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("ReadFile(%s) error = %v", path, err)
+	}
+	if !strings.Contains(string(body), want) {
+		t.Fatalf("%s does not contain %q", path, want)
 	}
 }
 
